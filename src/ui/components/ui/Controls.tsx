@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
+import { NumberInput } from './TextInput';
 
 export interface SliderControlProps {
   label: string;
@@ -61,20 +62,14 @@ export function SliderControl({
           </span>
         </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <input
-            type="number"
+          <NumberInput
             aria-label={`${label} numeric value`}
             value={Number.isFinite(value) ? value : defaultValue}
             min={min}
             max={max}
             step={step}
             disabled={disabled}
-            onChange={(e) => {
-              const num = Number(e.target.value);
-              if (Number.isFinite(num)) {
-                onChange(Math.max(min, Math.min(max, num)), false);
-              }
-            }}
+            onValueCommit={(num) => onChange(num, false)}
             className="tabular-tc"
             style={{
               width: '62px',

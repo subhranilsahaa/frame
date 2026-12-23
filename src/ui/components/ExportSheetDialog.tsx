@@ -35,6 +35,7 @@ import { Dialog } from './ui/Dialog';
 import { Select } from './ui/Select';
 import { Sheet } from './ui/Sheet';
 import { NumberInput, TextInput } from './ui/TextInput';
+import { editDimensions } from './ui/dimensionInputs';
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) {
@@ -317,12 +318,11 @@ export function ExportSheetDialog({
               min={64}
               max={7680}
               value={cfg.width}
-              onChange={(e) => {
-                const w = Math.max(64, Math.min(7680, Number(e.target.value) || 64));
-                const nextH = lockAspect && cfg.width > 0 ? Math.max(64, Math.round((w * cfg.height) / cfg.width)) : cfg.height;
+              onValueCommit={(value) => {
+                const dimensions = editDimensions(cfg, 'width', value, lockAspect ? cfg.width / Math.max(1, cfg.height) : null, 64, 7680, 4320);
                 void dispatch({
                   id: 'setExportConfig',
-                  args: { config: { useOriginalSize: false, width: w, height: nextH } },
+                  args: { config: { useOriginalSize: false, ...dimensions } },
                 });
               }}
             />
@@ -342,12 +342,11 @@ export function ExportSheetDialog({
               min={64}
               max={4320}
               value={cfg.height}
-              onChange={(e) => {
-                const h = Math.max(64, Math.min(4320, Number(e.target.value) || 64));
-                const nextW = lockAspect && cfg.height > 0 ? Math.max(64, Math.round((h * cfg.width) / cfg.height)) : cfg.width;
+              onValueCommit={(value) => {
+                const dimensions = editDimensions(cfg, 'height', value, lockAspect ? cfg.width / Math.max(1, cfg.height) : null, 64, 7680, 4320);
                 void dispatch({
                   id: 'setExportConfig',
-                  args: { config: { useOriginalSize: false, width: nextW, height: h } },
+                  args: { config: { useOriginalSize: false, ...dimensions } },
                 });
               }}
             />

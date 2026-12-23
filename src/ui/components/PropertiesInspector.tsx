@@ -35,6 +35,7 @@ import { AccordionSection, SliderControl, SwitchControl } from './ui/Controls';
 import { Select } from './ui/Select';
 import { Tabs, type TabItem } from './ui/Tabs';
 import { NumberInput, TextInput } from './ui/TextInput';
+import { editDimensions } from './ui/dimensionInputs';
 
 export type InspectorTab =
   | 'light'
@@ -106,6 +107,7 @@ export function PropertiesInspector({
   const [overlayText, setOverlayText] = useState('Your text');
   const [extractFmt, setExtractFmt] = useState<'wav' | 'mp3' | 'aac'>('wav');
   const [resizeLockAspect, setResizeLockAspect] = useState(true);
+  const [resizeAspect, setResizeAspect] = useState<{ key: string; ratio: number } | null>(null);
   const [hoveredPresetId, setHoveredPresetId] = useState<string | null>(null);
 
   const activePhotoId = project.mode === 'photo' ? project.activePhotoMediaId : null;
@@ -131,6 +133,11 @@ export function PropertiesInspector({
   const defaultH = transform?.resizeHeight ?? Math.max(1, Math.round((targetMediaItem?.height ?? project.height ?? 720) * (transform?.crop?.height ?? 1)));
   const resizeW = resizeDraft && resizeDraft.key === resizeKey ? resizeDraft.w : defaultW;
   const resizeH = resizeDraft && resizeDraft.key === resizeKey ? resizeDraft.h : defaultH;
+  const lockedResizeRatio = resizeAspect?.key === resizeKey ? resizeAspect.ratio : defaultW / Math.max(1, defaultH);
+  const editResize = (axis: 'width' | 'height', value: number) => {
+    const next = editDimensions({ width: resizeW, height: resizeH }, axis, value, resizeLockAspect ? lockedResizeRatio : null, 16, 8192, 8192);
+    setResizeDraft({ key: resizeKey, w: next.width, h: next.height });
+  };
 
   const defaultTabForMode: InspectorTab =
     selectedOverlay
@@ -271,7 +278,10 @@ export function PropertiesInspector({
             variant="ghost"
             size="sm"
             aria-label={resizeLockAspect ? 'Unlock aspect ratio' : 'Lock aspect ratio'}
-            onClick={() => setResizeLockAspect((v) => !v)}
+            onClick={() => {
+              if (!resizeLockAspect) setResizeAspect({ key: resizeKey, ratio: resizeW / Math.max(1, resizeH) });
+              setResizeLockAspect((v) => !v);
+            }}
           >
             {resizeLockAspect ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
             {resizeLockAspect ? 'Locked' : 'Free'}
@@ -285,12 +295,7 @@ export function PropertiesInspector({
               max={8192}
               value={resizeW}
               disabled={!targetId}
-              onChange={(e) => {
-                const nw = Math.max(16, Math.round(Number(e.target.value) || 16));
-                const aspect = defaultH > 0 ? defaultW / defaultH : 16 / 9;
-                const nh = resizeLockAspect ? Math.max(16, Math.round(nw / Math.max(0.1, aspect))) : resizeH;
-                setResizeDraft({ key: resizeKey, w: nw, h: nh });
-              }}
+              onValueCommit={(value) => editResize('width', value)}
             />
           </div>
           <div style={{ flex: 1 }}>
@@ -300,12 +305,7 @@ export function PropertiesInspector({
               max={8192}
               value={resizeH}
               disabled={!targetId}
-              onChange={(e) => {
-                const nh = Math.max(16, Math.round(Number(e.target.value) || 16));
-                const aspect = defaultH > 0 ? defaultW / defaultH : 16 / 9;
-                const nw = resizeLockAspect ? Math.max(16, Math.round(nh * aspect)) : resizeW;
-                setResizeDraft({ key: resizeKey, w: nw, h: nh });
-              }}
+              onValueCommit={(value) => editResize('height', value)}
             />
           </div>
           <Button
@@ -847,10 +847,10 @@ export function PropertiesInspector({
                   min={0}
                   step={0.1}
                   value={Number(selectedOverlay.startSec.toFixed(2))}
-                  onChange={(e) =>
+                  onValueCommit={(value) =>
                     void dispatch({
                       id: 'updateOverlay',
-                      args: { overlayId: selectedOverlay.id, patch: { startSec: Math.max(0, Number(e.target.value) || 0) } },
+                      args: { overlayId: selectedOverlay.id, patch: { startSec: value } },
                     })
                   }
                 />
@@ -861,10 +861,10 @@ export function PropertiesInspector({
                   min={0.2}
                   step={0.1}
                   value={Number(selectedOverlay.durationSec.toFixed(2))}
-                  onChange={(e) =>
+                  onValueCommit={(value) =>
                     void dispatch({
                       id: 'updateOverlay',
-                      args: { overlayId: selectedOverlay.id, patch: { durationSec: Math.max(0.2, Number(e.target.value) || 1) } },
+                      args: { overlayId: selectedOverlay.id, patch: { durationSec: value } },
                     })
                   }
                 />

@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 export interface TextInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -79,20 +79,53 @@ export function TextInput({
   );
 }
 
-export interface NumberInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
+export interface NumberInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'defaultValue' | 'onChange' | 'onBlur' | 'onFocus' | 'onKeyDown'> {
   label?: string;
+  value: number;
+  onValueCommit: (value: number) => void;
 }
 
-export function NumberInput({ label, id: explicitId, style, ...rest }: NumberInputProps): React.ReactElement {
+// Keep incomplete edits local. Clamping each keystroke prevents replacing values
+// such as 1920 with 1080 or entering negative and fractional numbers.
+export function NumberInput({ label, id: explicitId, style, value, min, max, onValueCommit, ...rest }: NumberInputProps): React.ReactElement {
   const autoId = useId();
   const inputId = explicitId ?? autoId;
+
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelRef = useRef(false);
 
   const input = (
     <input
       id={inputId}
       type="number"
+      min={min}
+      max={max}
+      value={draft ?? (Number.isFinite(value) ? value : '')}
+      onFocus={() => { cancelRef.current = false; }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={(event) => {
+        const candidate = event.currentTarget.valueAsNumber;
+        const shouldCommit = draft !== null && !cancelRef.current && Number.isFinite(candidate);
+        setDraft(null);
+        cancelRef.current = false;
+        if (!shouldCommit) return;
+        const next = Math.max(min === undefined ? -Infinity : Number(min), Math.min(max === undefined ? Infinity : Number(max), candidate));
+        if (next !== value) onValueCommit(next);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault();
+          // Do not trigger editor-level Space/Enter/Escape shortcuts.
+          event.stopPropagation();
+          cancelRef.current = event.key === 'Escape';
+          event.currentTarget.blur();
+        }
+      }}
       className="tabular-tc"
       style={{
+        width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         minHeight: 'var(--target-size)',
         padding: '4px 8px',
         borderRadius: 'var(--radius-control)',
