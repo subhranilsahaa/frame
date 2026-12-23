@@ -73,6 +73,7 @@ export function MediaAndProjectPanel({
         </div>
 
         <div style={rowStyle}>
+          <CmdButton id="setCanvasSize" args={{ width: 1080, height: 1920 }} onResult={onLog} />
           <CmdButton id="newProject" args={{ mode: project.mode }} onResult={onLog} />
           <CmdButton id="saveProject" args={{}} onResult={onLog} />
           <CmdButton

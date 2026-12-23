@@ -89,6 +89,11 @@ describe('Real Engine Command Contract', () => {
     await runAndVerify({ id: 'setMediaFilter', args: { filter: 'all' } });
     await runAndVerify({ id: 'setMediaSort', args: { sortBy: 'name', direction: 'asc' } });
 
+    await runAndVerify({ id: 'setCanvasSize', args: { width: 1080, height: 1920 } });
+    expect(rt.getProject().width).toBe(1080);
+    expect(rt.getProject().height).toBe(1920);
+    expect(rt.getExport().config.width / rt.getExport().config.height).toBeCloseTo(9 / 16);
+    await runAndVerify({ id: 'setCanvasSize', args: { width: 1920, height: 1080 } });
     await runAndVerify({ id: 'renameProject', args: { name: 'Contract Test Project' } });
     await runAndVerify({ id: 'setActivePhotoMedia', args: { mediaId: photoItem.id } });
     await runAndVerify({ id: 'addTrack', args: { kind: 'video', name: 'Video 2' } });

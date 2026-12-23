@@ -1,5 +1,4 @@
-import { computeStageViewport } from '../../engine/project-model/math';
-import { getTransformedDimensions } from '../../engine/workers/imageProcessing';
+import { alignVideoExportConfig, computeStageViewport, getTransformedDimensions } from '../../shared/mediaGeometry';
 import type { Command, CommandId } from '../commands';
 import { clampTrim, clipOverlapsAt, formatTimecode, getClipDurationSec } from '../helpers';
 import type { EditorApiRuntime } from '../runtime';
@@ -265,6 +264,7 @@ export function createFixtureApiRuntime(
   function commitMutation(label: string, next: Project) {
     undoStack.push({ label, before: structuredClone(project), after: structuredClone(next) });
     redoStack.length = 0;
+    if (next.width !== project.width || next.height !== project.height) exportState = { ...exportState, config: alignVideoExportConfig(exportState.config, next) };
     project = next;
     lastError = null;
     emitState();
@@ -334,6 +334,8 @@ export function createFixtureApiRuntime(
 
   function can(commandId: CommandId, args?: Record<string, unknown>): CanResult {
     switch (commandId) {
+      case 'setCanvasSize':
+        return project.mode === 'video' ? { enabled: true } : { enabled: false, reason: 'Video mode only' };
       case 'undo':
         return undoStack.length > 0 ? { enabled: true } : { enabled: false, reason: 'Nothing to undo' };
       case 'redo':
@@ -527,10 +529,12 @@ export function createFixtureApiRuntime(
           id: `fx-new-${Date.now()}`,
           name: (args.name as string | undefined) ?? 'Untitled Project',
           mode,
+          width: Number(args.width ?? 1920),
+          height: Number(args.height ?? 1080),
         };
         undoStack.length = 0;
         redoStack.length = 0;
-        exportState = { ...exportState, config: defaultExportCfg(mode) };
+        exportState = { ...exportState, config: alignVideoExportConfig(defaultExportCfg(mode), project) };
         emitState();
         return { ok: true };
       }
@@ -585,6 +589,7 @@ export function createFixtureApiRuntime(
         const snap = savedSnapshots.get(pid);
         if (snap) {
           project = structuredClone(snap.project);
+          exportState = { ...exportState, config: alignVideoExportConfig(defaultExportCfg(project.mode), project) };
           mediaItems = [...snap.mediaItems];
         }
         emitState();
@@ -605,8 +610,24 @@ export function createFixtureApiRuntime(
       case 'setEditorMode': {
         const mode = args.mode as EditorMode;
         project = { ...project, mode };
-        exportState = { ...exportState, config: defaultExportCfg(mode) };
+        exportState = { ...exportState, config: alignVideoExportConfig(defaultExportCfg(mode), project) };
         emitState();
+        return { ok: true };
+      }
+      case 'setCanvasSize': {
+        const w = Number(args.width);
+        const h = Number(args.height);
+        if (project.mode !== 'video' || !Number.isFinite(w) || !Number.isFinite(h) || w < 64 || h < 64 || w > 8192 || h > 8192) {
+          return { ok: false, code: 'INVALID_CANVAS_SIZE', message: 'Select video mode and enter dimensions between 64 and 8192 pixels.' };
+        }
+        const width = Math.round(w);
+        const height = Math.round(h);
+        if (width !== project.width || height !== project.height) {
+          stageZoom = 'fit';
+          panX = 0;
+          panY = 0;
+          commitMutation('Change canvas size', { ...project, width, height, dirty: true, updatedAt: Date.now() });
+        }
         return { ok: true };
       }
       case 'setActivePhotoMedia': {
@@ -1187,6 +1208,7 @@ export function createFixtureApiRuntime(
         const e = undoStack.pop();
         if (!e) return { ok: false, code: 'NOTHING_TO_UNDO', message: 'Nothing to undo' };
         redoStack.push(e);
+        if (project.width !== e.before.width || project.height !== e.before.height) exportState = { ...exportState, config: alignVideoExportConfig(exportState.config, e.before) };
         project = structuredClone(e.before);
         emitState();
         return { ok: true };
@@ -1195,6 +1217,7 @@ export function createFixtureApiRuntime(
         const e = redoStack.pop();
         if (!e) return { ok: false, code: 'NOTHING_TO_REDO', message: 'Nothing to redo' };
         undoStack.push(e);
+        if (project.width !== e.after.width || project.height !== e.after.height) exportState = { ...exportState, config: alignVideoExportConfig(exportState.config, e.after) };
         project = structuredClone(e.after);
         emitState();
         return { ok: true };

@@ -173,24 +173,4 @@ function clamp01(v: number): number {
 }
 
 
-/** Stage zoom is a CSS-pixel/source-pixel ratio; Fit and Fill follow the viewport. */
-export function computeStageViewport(
-  cw: number, ch: number, mediaW: number, mediaH: number,
-  zoom: StageGeometry['zoom'], panX: number, panY: number, fitPadding = 0
-): Pick<StageGeometry, 'mediaRect' | 'effectiveZoom' | 'panX' | 'panY'> {
-  const fit = Math.min(Math.max(1, cw - 2 * fitPadding) / Math.max(1, mediaW), Math.max(1, ch - 2 * fitPadding) / Math.max(1, mediaH));
-  const fill = Math.max(cw / Math.max(1, mediaW), ch / Math.max(1, mediaH));
-  const effectiveZoom = zoom === 'fit' ? fit : zoom === 'fill' ? fill : Math.max(0.01, Math.min(8, Number.isFinite(zoom) ? zoom : fit));
-  const width = mediaW * effectiveZoom;
-  const height = mediaH * effectiveZoom;
-  const limitX = Math.max(0, (width - cw) / 2);
-  const limitY = Math.max(0, (height - ch) / 2);
-  const safePanX = limitX === 0 ? 0 : Math.max(-limitX, Math.min(limitX, Number.isFinite(panX) ? panX : 0));
-  const safePanY = limitY === 0 ? 0 : Math.max(-limitY, Math.min(limitY, Number.isFinite(panY) ? panY : 0));
-  return {
-    mediaRect: { x: (cw - width) / 2 + safePanX, y: (ch - height) / 2 + safePanY, width, height },
-    effectiveZoom,
-    panX: safePanX,
-    panY: safePanY,
-  };
-}
+export { computeStageViewport } from '../../shared/mediaGeometry';

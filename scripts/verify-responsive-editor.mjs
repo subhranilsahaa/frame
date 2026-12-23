@@ -71,6 +71,11 @@ try {
           await page.waitForFunction(() => Number(document.querySelector('[aria-label="Stage zoom level"]')?.value) > 1);
           await page.getByRole('button', { name: 'Zoom fit' }).click();
           assert.equal(await zoom.inputValue(), 'fit');
+          const aspect = page.getByRole('combobox', { name: 'Video canvas aspect ratio' });
+          await aspect.selectOption('9:16');
+          assert.equal(await aspect.inputValue(), '9:16');
+          await page.getByRole('button', { name: 'Undo: Change canvas size' }).click();
+          assert.equal(await aspect.inputValue(), '16:9');
         }
         if (name === 'laptop' && fixture === 'loaded-photo') {
           await page.getByRole('button', { name: 'Toggle crop mode' }).click();
@@ -114,6 +119,52 @@ try {
     } finally {
       await context.close();
     }
+  }
+  // Exercise the real engine, not just fixture layout. Verify decoded export dimensions.
+  const live = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await live.newPage();
+    await page.goto(`${url}/?home=0`);
+    await page.getByTestId('main-editor-ui').waitFor();
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ef2200';
+      ctx.fillRect(0, 0, 640, 360);
+      ctx.fillStyle = '#18d45c';
+      ctx.fillRect(160, 30, 320, 300);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await page.locator('input[aria-label="Import media files"]').setInputFiles({
+      name: 'geometry-test.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+    });
+    await page.getByTestId('mode-photo').click();
+    const crop = page.getByRole('button', { name: 'Toggle crop mode' });
+    await crop.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Toggle crop mode"]')?.disabled);
+    await crop.click();
+    await page.getByTestId('crop-toolbar').getByRole('button', { name: '9:16', exact: true }).click();
+    await page.getByTestId('crop-apply-btn').click();
+    await page.getByTestId('topbar-export-btn').click();
+    await page.getByRole('button', { name: /Start PNG Export/i }).click();
+    const img = page.getByTestId('export-inline-preview').locator('img');
+    await img.waitFor({ timeout: 20000 });
+    await page.waitForFunction(() => document.querySelector('[data-testid="export-inline-preview"] img')?.naturalWidth > 0);
+    const dims = await img.evaluate((element) => ({ width: element.naturalWidth, height: element.naturalHeight }));
+    assert.ok(Math.abs(dims.width / dims.height - 9 / 16) < 0.01, `Incorrect decoded crop: ${JSON.stringify(dims)}`);
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'Rotate +90 degrees' }).click();
+    await page.getByTestId('topbar-export-btn').click();
+    await page.getByRole('combobox', { name: 'Export resolution' }).selectOption('1080x1920');
+    await page.getByRole('button', { name: /Start PNG Export/i }).click();
+    await img.waitFor({ timeout: 20000 });
+    await page.waitForFunction(() => document.querySelector('[data-testid="export-inline-preview"] img')?.naturalWidth === 1080);
+    assert.deepEqual(await img.evaluate((element) => ({ width: element.naturalWidth, height: element.naturalHeight })), { width: 1080, height: 1920 });
+    console.log('PASS real photo crop and rotated custom-size PNG export');
+  } finally {
+    await live.close();
   }
 } finally {
   await browser?.close();

@@ -60,6 +60,7 @@ export default function EditorUI() {
 | `duplicateProject` | `{ projectId?: string }` | Creates a copy of a locally saved project in IndexedDB. | Not undoable | No saved projects found | — |
 | `deleteProject` | `{ projectId?: string }` | Deletes a project record from local IndexedDB storage. | Not undoable | No saved projects found | — |
 | `setEditorMode` | `{ mode: EditorMode }` | Switches between Photo, Video, and Audio workspaces while keeping edits intact. | Not undoable | Always enabled | — |
+| `setCanvasSize` | `{ width: number; height: number }` | Changes the video canvas aspect ratio and aligns default export dimensions. | Change canvas size | Video mode only | — |
 | `setActivePhotoMedia` | `{ mediaId?: string }` | Selects an imported photo as the active image on the Photo stage. | Not undoable | No photos in media library | — |
 | `addTrack` | `{ kind: TrackKind; name?: string }` | Adds a video, audio, or overlay track to the timeline. | Add track | Always enabled | — |
 | `removeTrack` | `{ trackId?: string }` | Removes a track and its clips from the timeline. | Remove track | At least one track is required | — |

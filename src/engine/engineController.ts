@@ -19,6 +19,7 @@ import {
   type ScrubState,
 } from './preview/previewEngine';
 import {
+  alignVideoExportConfig,
   createDefaultAdjustments,
   createDefaultExportConfig,
   createDefaultTransform,
@@ -375,6 +376,9 @@ export class EngineController {
     this.history.push(label, prev, nextProject, coalesceKey);
     const counts = this.history.getCounts();
     const s = this.store.getState();
+    const exportConfig = prev.width !== nextProject.width || prev.height !== nextProject.height
+      ? alignVideoExportConfig(s.exportState.config, nextProject)
+      : s.exportState.config;
     this.store.setState({
       project: nextProject,
       history: {
@@ -387,8 +391,9 @@ export class EngineController {
       },
       exportState: {
         ...s.exportState,
-        estimatedSizeBytes: estimateExportSizeBytes(nextProject, s.exportState.config),
-        limitations: computeExportLimitations(nextProject, s.exportState.config, s.capabilities),
+        config: exportConfig,
+        estimatedSizeBytes: estimateExportSizeBytes(nextProject, exportConfig),
+        limitations: computeExportLimitations(nextProject, exportConfig, s.capabilities),
       },
       lastError: null,
     });
@@ -412,6 +417,8 @@ export class EngineController {
   can(commandId: string, args?: Record<string, unknown>): CanResult {
     const s = this.store.getState();
     switch (commandId) {
+      case 'setCanvasSize':
+        return s.project.mode === 'video' ? { enabled: true } : { enabled: false, reason: 'Video mode only' };
       case 'undo':
         return this.history.canUndo()
           ? { enabled: true }
@@ -786,7 +793,7 @@ export class EngineController {
             fps: args.fps as number | undefined,
           });
           this.history.clear();
-          const exportCfg = createDefaultExportConfig(next.mode);
+          const exportCfg = alignVideoExportConfig(createDefaultExportConfig(next.mode), next);
           this.store.setState((s) => ({
             project: next,
             selection: { selectedIds: [], itemType: 'none', primaryId: null },
@@ -856,7 +863,7 @@ export class EngineController {
           }
 
           this.history.clear();
-          const exportCfg = createDefaultExportConfig(record.project.mode);
+          const exportCfg = alignVideoExportConfig(createDefaultExportConfig(record.project.mode), record.project);
           this.store.setState((s) => ({
             project: record.project,
             selection: { selectedIds: [], itemType: 'none', primaryId: null },
@@ -921,8 +928,8 @@ export class EngineController {
           const mode = args.mode as EditorMode;
           const s = this.store.getState();
           this.previewEngine.pause();
-          const nextExport = createDefaultExportConfig(mode);
           const nextProject = { ...s.project, mode };
+          const nextExport = alignVideoExportConfig(createDefaultExportConfig(mode), nextProject);
           this.store.setState({
             project: nextProject,
             exportState: {
@@ -933,6 +940,22 @@ export class EngineController {
             },
           });
           this.syncPreviewEngine();
+          return { ok: true };
+        }
+
+        case 'setCanvasSize': {
+          const project = this.store.getState().project;
+          const w = Number(args.width);
+          const h = Number(args.height);
+          if (project.mode !== 'video' || !Number.isFinite(w) || !Number.isFinite(h) || w < 64 || h < 64 || w > 8192 || h > 8192) {
+            return { ok: false, code: 'INVALID_CANVAS_SIZE', message: 'Select video mode and enter dimensions between 64 and 8192 pixels.' };
+          }
+          const width = Math.round(w);
+          const height = Math.round(h);
+          if (width !== project.width || height !== project.height) {
+            this.commitProjectMutation('Change canvas size', { ...project, width, height, dirty: true, updatedAt: Date.now() });
+            this.previewEngine.setStageZoom('fit');
+          }
           return { ok: true };
         }
 
@@ -1790,6 +1813,9 @@ export class EngineController {
           if (!undone) return { ok: false, code: 'NOTHING_TO_UNDO', message: 'Nothing to undo' };
           const counts = this.history.getCounts();
           const s = this.store.getState();
+          const nextConfig = s.project.width !== undone.project.width || s.project.height !== undone.project.height
+            ? alignVideoExportConfig(s.exportState.config, undone.project)
+            : s.exportState.config;
           this.store.setState({
             project: undone.project,
             history: {
@@ -1802,7 +1828,9 @@ export class EngineController {
             },
             exportState: {
               ...s.exportState,
-              estimatedSizeBytes: estimateExportSizeBytes(undone.project, s.exportState.config),
+              config: nextConfig,
+              estimatedSizeBytes: estimateExportSizeBytes(undone.project, nextConfig),
+              limitations: computeExportLimitations(undone.project, nextConfig, s.capabilities),
             },
           });
           this.syncPreviewEngine();
@@ -1814,6 +1842,9 @@ export class EngineController {
           if (!redone) return { ok: false, code: 'NOTHING_TO_REDO', message: 'Nothing to redo' };
           const counts = this.history.getCounts();
           const s = this.store.getState();
+          const nextConfig = s.project.width !== redone.project.width || s.project.height !== redone.project.height
+            ? alignVideoExportConfig(s.exportState.config, redone.project)
+            : s.exportState.config;
           this.store.setState({
             project: redone.project,
             history: {
@@ -1826,7 +1857,9 @@ export class EngineController {
             },
             exportState: {
               ...s.exportState,
-              estimatedSizeBytes: estimateExportSizeBytes(redone.project, s.exportState.config),
+              config: nextConfig,
+              estimatedSizeBytes: estimateExportSizeBytes(redone.project, nextConfig),
+              limitations: computeExportLimitations(redone.project, nextConfig, s.capabilities),
             },
           });
           this.syncPreviewEngine();

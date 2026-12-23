@@ -57,6 +57,7 @@ export interface CommandArgsMap {
   duplicateProject: { projectId?: string };
   deleteProject: { projectId?: string };
   setEditorMode: { mode: EditorMode };
+  setCanvasSize: { width: number; height: number };
   setActivePhotoMedia: { mediaId?: string };
   addTrack: { kind: TrackKind; name?: string };
   removeTrack: { trackId?: string };
@@ -436,6 +437,18 @@ export const COMMAND_REGISTRY: Record<CommandId, CommandMetadata> = {
     category: 'project',
     effect: 'Switches between Photo, Video, and Audio workspaces while keeping edits intact.',
     canReasons: 'Always enabled',
+  },
+  setCanvasSize: {
+    id: 'setCanvasSize',
+    label: 'Change Video Canvas Size',
+    undoLabel: 'Change canvas size',
+    undoable: true,
+    shortcut: null,
+    modes: ['video'],
+    category: 'stage',
+    userFacing: false,
+    effect: 'Changes the video canvas aspect ratio and aligns default export dimensions.',
+    canReasons: 'Video mode only',
   },
   setActivePhotoMedia: {
     id: 'setActivePhotoMedia',

@@ -110,6 +110,14 @@ export interface PreviewStageProps {
   stageContainerRef?: React.RefObject<HTMLElement | null>;
 }
 
+const CANVAS_RATIOS = [
+  { label: '16:9', width: 1920, height: 1080 },
+  { label: '9:16', width: 1080, height: 1920 },
+  { label: '1:1', width: 1080, height: 1080 },
+  { label: '4:3', width: 1440, height: 1080 },
+  { label: '3:4', width: 1080, height: 1440 },
+];
+
 const CROP_RATIOS: Array<{ id: CropAspectRatio; label: string; ratio: number | null }> = [
   { id: 'free', label: 'Free', ratio: null },
   { id: '1:1', label: '1:1', ratio: 1 },
@@ -587,6 +595,8 @@ export function PreviewStage({
 
   const cropContainerBox = cropMode ? normalizedCropToContainerRect(draftCrop, geometry) : null;
   const canCrop = can('setCrop').enabled;
+  const activeCanvasRatio = CANVAS_RATIOS.find((r) => Math.abs(r.width / r.height - project.width / project.height) < 0.001);
+  const canvasRatioValue = activeCanvasRatio?.label ?? 'custom';
 
   const zoomOptions = useMemo(() => {
     const base: Array<{ value: string; label: string }> = [
@@ -1367,6 +1377,22 @@ export function PreviewStage({
         </div>
 
         <div className="editor-toolbar-group editor-toolbar-end">
+          {project.mode === 'video' && !cropMode && !isMobile ? (
+            <Select
+              aria-label="Video canvas aspect ratio"
+              title="Video canvas aspect ratio"
+              inline
+              value={canvasRatioValue}
+              options={[
+                ...CANVAS_RATIOS.map((r) => ({ value: r.label, label: r.label })),
+                ...(canvasRatioValue === 'custom' ? [{ value: 'custom', label: `${project.width}×${project.height}` }] : []),
+              ]}
+              onChange={(e) => {
+                const ratio = CANVAS_RATIOS.find((r) => r.label === e.target.value);
+                if (ratio) void dispatch({ id: 'setCanvasSize', args: { width: ratio.width, height: ratio.height } });
+              }}
+            />
+          ) : null}
           {!isVeryNarrow ? (
             <>
               <Button
@@ -1565,6 +1591,14 @@ export function PreviewStage({
                 setMobileOverflowAnchorEl(null);
               },
             },
+            ...(project.mode === 'video' && !cropMode ? CANVAS_RATIOS.map((ratio) => ({
+              id: `canvas-${ratio.label}`,
+              label: `${canvasRatioValue === ratio.label ? '✓ ' : ''}Canvas ${ratio.label}`,
+              onSelect: () => {
+                void dispatch({ id: 'setCanvasSize', args: { width: ratio.width, height: ratio.height } });
+                setMobileOverflowAnchorEl(null);
+              },
+            })) : []),
             ...([0.5, 1, 2] as const).map((zoom) => ({
               id: `zoom-${zoom}`,
               label: `${geometry.zoom === zoom ? '✓ ' : ''}Zoom ${zoom * 100}%`,

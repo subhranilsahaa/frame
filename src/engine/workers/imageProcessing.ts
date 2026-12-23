@@ -1,44 +1,8 @@
 import { resolveEffectiveAdjustments } from '../project-model/presets';
 import type { Adjustments, Overlay, TransformConfig } from '../project-model/types';
 
-export function computeAspectDimensions(
-  srcW: number,
-  srcH: number,
-  maxDim: number
-): { width: number; height: number } {
-  if (srcW <= 0 || srcH <= 0) return { width: 1, height: 1 };
-  const largest = Math.max(srcW, srcH);
-  if (largest <= maxDim) return { width: Math.round(srcW), height: Math.round(srcH) };
-  const scale = maxDim / largest;
-  return {
-    width: Math.max(1, Math.round(srcW * scale)),
-    height: Math.max(1, Math.round(srcH * scale)),
-  };
-}
-
-function transformSizes(srcWidth: number, srcHeight: number, transform: TransformConfig, applyCrop = true) {
-  const cropW = applyCrop && transform.crop ? Math.max(1, Math.round(srcWidth * transform.crop.width)) : srcWidth;
-  const cropH = applyCrop && transform.crop ? Math.max(1, Math.round(srcHeight * transform.crop.height)) : srcHeight;
-  const width = transform.resizeWidth && transform.resizeWidth > 0 ? transform.resizeWidth : cropW;
-  const height = transform.resizeHeight && transform.resizeHeight > 0 ? transform.resizeHeight : cropH;
-  const angle = (((transform.rotateDeg % 360) + 360) % 360) * Math.PI / 180;
-  const sin = Math.abs(Math.sin(angle));
-  const cos = Math.abs(Math.cos(angle));
-  // Avoid floating-point drift at right angles.
-  const rotatedWidth = width * cos + height * sin;
-  const rotatedHeight = width * sin + height * cos;
-  return { width, height, rotatedWidth, rotatedHeight };
-}
-
-export function getTransformedDimensions(
-  srcWidth: number,
-  srcHeight: number,
-  transform: TransformConfig,
-  maxCanvasDim: number
-): { width: number; height: number } {
-  const { rotatedWidth, rotatedHeight } = transformSizes(srcWidth, srcHeight, transform);
-  return computeAspectDimensions(Math.ceil(rotatedWidth - 1e-8), Math.ceil(rotatedHeight - 1e-8), maxCanvasDim);
-}
+import { transformSizes } from '../../shared/mediaGeometry';
+export { computeAspectDimensions, getTransformedDimensions } from '../../shared/mediaGeometry';
 
 export function hasNonDefaultAdjustments(adj: Adjustments): boolean {
   const eff = resolveEffectiveAdjustments(adj);

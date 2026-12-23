@@ -146,3 +146,6 @@ export function createEmptyProject(options?: {
     lastSavedAt: null,
   };
 }
+
+
+export { alignVideoExportConfig } from '../../shared/mediaGeometry';

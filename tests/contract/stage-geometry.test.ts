@@ -39,4 +39,24 @@ describe('Preview zoom and pan', () => {
       runtime.dispose();
     }
   });
+
+  it('updates the canvas and export aspect together and supports undo and redo', async () => {
+    const rt = createFixtureApiRuntime('loaded-video-small');
+    try {
+      const before = rt.getProject();
+      expect((await rt.dispatch({ id: 'setCanvasSize', args: { width: 1080, height: 1920 } })).ok).toBe(true);
+      expect(rt.getProject()).toMatchObject({ width: 1080, height: 1920 });
+      expect(rt.getStageGeometry().mediaRect.width / rt.getStageGeometry().mediaRect.height).toBeCloseTo(9 / 16);
+      expect(rt.getExport().config.width / rt.getExport().config.height).toBeCloseTo(9 / 16);
+      await rt.dispatch({ id: 'undo' });
+      expect(rt.getProject().width / rt.getProject().height).toBeCloseTo(before.width / before.height);
+      expect(rt.getExport().config.width / rt.getExport().config.height).toBeCloseTo(before.width / before.height);
+      await rt.dispatch({ id: 'redo' });
+      expect(rt.getProject().width / rt.getProject().height).toBeCloseTo(9 / 16);
+      expect((await rt.dispatch({ id: 'setCanvasSize', args: { width: 0, height: 1920 } })).ok).toBe(false);
+    } finally {
+      rt.dispose();
+    }
+  });
+
 });
