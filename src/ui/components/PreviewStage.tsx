@@ -29,6 +29,7 @@ import {
   containerRectToNormalizedCrop,
   dispatch,
   formatTimecode,
+  getStageGeometrySnapshot,
   normalizedCropToContainerRect,
   usePlayhead,
   usePreviewStatus,
@@ -208,6 +209,8 @@ export function PreviewStage({
     initialPanY: number;
     initialPinchDist?: number;
     initialZoom?: number;
+    centerX?: number;
+    centerY?: number;
     initialScale?: number;
     initialRot?: number;
     centerPx?: { x: number; y: number };
@@ -356,12 +359,14 @@ export function PreviewStage({
         initialPanX: geometry.panX,
         initialPanY: geometry.panY,
         initialPinchDist: Math.max(10, dist),
-        initialZoom: typeof geometry.zoom === 'number' ? geometry.zoom : 1,
+        initialZoom: geometry.effectiveZoom,
+        centerX: geometry.containerWidth / 2 + (overlayLayerRef.current?.getBoundingClientRect().left ?? 0),
+        centerY: geometry.containerHeight / 2 + (overlayLayerRef.current?.getBoundingClientRect().top ?? 0),
       };
       return;
     }
 
-    if (panActive || e.button === 1) {
+    if (panActive || e.button === 1 || (e.pointerType === 'touch' && !cropMode)) {
       gestureRef.current = {
         type: 'pan',
         startX: e.clientX,
@@ -406,11 +411,16 @@ export function PreviewStage({
       const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
       const midX = (pts[0]!.x + pts[1]!.x) / 2;
       const midY = (pts[0]!.y + pts[1]!.y) / 2;
-      const nextZoom = Math.max(0.25, Math.min(4, (g.initialZoom ?? 1) * (dist / g.initialPinchDist)));
-      void dispatch({ id: 'setStageZoom', args: { zoom: Number(nextZoom.toFixed(2)) } });
+      const initialZoom = Math.max(0.001, g.initialZoom ?? 1);
+      const nextZoom = Math.max(0.01, Math.min(8, initialZoom * (dist / g.initialPinchDist)));
+      const ratio = nextZoom / initialZoom;
+      void dispatch({ id: 'setStageZoom', args: { zoom: nextZoom } });
       void dispatch({
         id: 'setStagePan',
-        args: { x: Math.round(g.initialPanX + (midX - g.startX)), y: Math.round(g.initialPanY + (midY - g.startY)) },
+        args: {
+          x: midX - (g.centerX ?? g.startX) - (g.startX - (g.centerX ?? g.startX) - g.initialPanX) * ratio,
+          y: midY - (g.centerY ?? g.startY) - (g.startY - (g.centerY ?? g.startY) - g.initialPanY) * ratio,
+        },
       });
       return;
     }
@@ -575,12 +585,21 @@ export function PreviewStage({
       wasTracked &&
       !g.moved &&
       Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 8 &&
-      g.type === null &&
+      (g.type === null || g.type === 'pan') &&
+      e.type !== 'pointercancel' &&
       isMobile &&
       project.mode !== 'photo' &&
       previewStatus.status === 'ready'
     ) {
       void dispatch({ id: 'togglePlayPause' });
+    }
+    if (activePointers.current.size === 1 && g.initialPinchDist) {
+      const remaining = Array.from(activePointers.current.values())[0]!;
+      const latest = getStageGeometrySnapshot();
+      gestureRef.current = {
+        type: 'pan', moved: true, startX: remaining.x, startY: remaining.y,
+        initialPanX: latest.panX, initialPanY: latest.panY,
+      };
     }
     if (activePointers.current.size === 0) {
       gestureRef.current.type = null;
@@ -602,6 +621,29 @@ export function PreviewStage({
     }
   };
 
+  useEffect(() => {
+    const layer = overlayLayerRef.current;
+    if (!layer) return;
+    const onWheel = (e: WheelEvent) => {
+      if (isInteractiveStageTarget(e.target) || cropMode) return;
+      e.preventDefault();
+      const g = getStageGeometrySnapshot();
+      const rect = layer.getBoundingClientRect();
+      const factor = Math.exp(-Math.max(-200, Math.min(200, e.deltaY)) * 0.003);
+      const zoom = Math.max(0.01, Math.min(8, g.effectiveZoom * factor));
+      const ratio = zoom / Math.max(0.001, g.effectiveZoom);
+      const x = e.clientX - rect.left - g.containerWidth / 2;
+      const y = e.clientY - rect.top - g.containerHeight / 2;
+      void dispatch({ id: 'setStageZoom', args: { zoom } });
+      void dispatch({ id: 'setStagePan', args: {
+        x: x - (x - g.panX) * ratio,
+        y: y - (y - g.panY) * ratio,
+      } });
+    };
+    layer.addEventListener('wheel', onWheel, { passive: false });
+    return () => layer.removeEventListener('wheel', onWheel);
+  }, [cropMode]);
+
   const cropContainerBox = cropMode ? normalizedCropToContainerRect(draftCrop, geometry) : null;
   const canCrop = can('setCrop').enabled;
 
@@ -609,15 +651,16 @@ export function PreviewStage({
     const base: Array<{ value: string; label: string }> = [
       { value: 'fit', label: 'Fit' },
       { value: 'fill', label: 'Fill' },
-      { value: '50%', label: '50%' },
-      { value: '100%', label: '100%' },
+      { value: '0.25', label: '25%' },
+      { value: '0.5', label: '50%' },
+      { value: '1', label: '100%' },
       { value: '1.5', label: '150%' },
+      { value: '2', label: '200%' },
+      { value: '4', label: '400%' },
     ];
     if (
       typeof geometry.zoom === 'number' &&
-      geometry.zoom !== 0.5 &&
-      geometry.zoom !== 1 &&
-      geometry.zoom !== 1.5
+      !base.some((option) => option.value === String(geometry.zoom))
     ) {
       base.push({
         value: String(geometry.zoom),
@@ -1612,6 +1655,14 @@ export function PreviewStage({
                 setMobileOverflowAnchorEl(null);
               },
             },
+            ...([0.5, 1, 2] as const).map((zoom) => ({
+              id: `zoom-${zoom}`,
+              label: `${geometry.zoom === zoom ? '✓ ' : ''}Zoom ${zoom * 100}%`,
+              onSelect: () => {
+                void dispatch({ id: 'setStageZoom', args: { zoom } });
+                setMobileOverflowAnchorEl(null);
+              },
+            })),
             {
               id: 'toggle-thirds',
               label: `${settings.showRuleOfThirdsGuides ? '✓ ' : ''}Rule of Thirds`,

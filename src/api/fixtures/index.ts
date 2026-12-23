@@ -1,3 +1,4 @@
+import { computeStageViewport } from '../../engine/project-model/math';
 import type { Command, CommandId } from '../commands';
 import { clampTrim, clipOverlapsAt, formatTimecode, getClipDurationSec } from '../helpers';
 import type { EditorApiRuntime } from '../runtime';
@@ -166,13 +167,8 @@ export function createFixtureApiRuntime(
   function computeGeometry(): StageGeometry {
     const cw = stageSize.width;
     const ch = stageSize.height;
-    const fitScale = Math.min(cw / project.width, ch / project.height);
-    const fillScale = Math.max(cw / project.width, ch / project.height);
-    const effZoom =
-      stageZoom === 'fit' ? fitScale : stageZoom === 'fill' ? fillScale : stageZoom * fitScale;
-    const dw = project.width * effZoom;
-    const dh = project.height * effZoom;
-    const mediaRect = { x: (cw - dw) / 2 + panX, y: (ch - dh) / 2 + panY, width: dw, height: dh };
+    const viewport = computeStageViewport(cw, ch, project.width, project.height, stageZoom, panX, panY);
+    const { mediaRect, effectiveZoom } = viewport;
 
     let cropRect = null;
     if (project.mode === 'photo' && project.activePhotoMediaId) {
@@ -217,9 +213,9 @@ export function createFixtureApiRuntime(
       cropRect,
       overlayBoxes,
       zoom: stageZoom,
-      effectiveZoom: effZoom,
-      panX,
-      panY,
+      effectiveZoom,
+      panX: viewport.panX,
+      panY: viewport.panY,
       compareMode,
       compareSplitPosition,
       safeAreaGuides: settings.showSafeAreaGuides,
@@ -235,6 +231,8 @@ export function createFixtureApiRuntime(
     cachedMediaLib = computeMediaLib();
     cachedHistory = computeHistory();
     cachedGeometry = computeGeometry();
+    panX = cachedGeometry.panX;
+    panY = cachedGeometry.panY;
     for (const l of stateListeners) l();
     for (const l of geomListeners) l(cachedGeometry);
     drawFixtureCanvas();
@@ -261,8 +259,16 @@ export function createFixtureApiRuntime(
     if (!attachedCanvas) return;
     const ctx = typeof attachedCanvas.getContext === 'function' ? attachedCanvas.getContext('2d') : null;
     if (!ctx) return;
-    const w = attachedCanvas.width;
-    const h = attachedCanvas.height;
+    const mr = cachedGeometry?.mediaRect;
+    const w = mr?.width ?? attachedCanvas.width;
+    const h = mr?.height ?? attachedCanvas.height;
+    ctx.fillStyle = '#090b0f';
+    ctx.fillRect(0, 0, attachedCanvas.width, attachedCanvas.height);
+    ctx.save();
+    ctx.translate(mr?.x ?? 0, mr?.y ?? 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
     const phase = (playhead.currentTimeSec * 40) % 360;
 
     const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -308,6 +314,7 @@ export function createFixtureApiRuntime(
       ctx.lineTo(sx, h);
       ctx.stroke();
     }
+    ctx.restore();
   }
 
   function can(commandId: CommandId, args?: Record<string, unknown>): CanResult {
@@ -1135,6 +1142,8 @@ export function createFixtureApiRuntime(
         return { ok: true };
       case 'setStageZoom':
         stageZoom = args.zoom === '50%' ? 0.5 : args.zoom === '100%' ? 1 : ((args.zoom as number | 'fit' | 'fill') ?? 'fit');
+        if (stageZoom === 'fit' || stageZoom === 'fill') { panX = 0; panY = 0; }
+        if (typeof stageZoom === 'number') stageZoom = Math.max(0.01, Math.min(8, Number.isFinite(stageZoom) ? stageZoom : 1));
         emitState();
         return { ok: true };
       case 'setStagePan':
@@ -1355,16 +1364,23 @@ export function createFixtureApiRuntime(
     const canvas = document.createElement('canvas');
     canvas.dataset.engineOwned = 'true';
     canvas.dataset.fixturePreview = scenario;
-    canvas.width = Math.max(320, containerEl.clientWidth || 640);
-    canvas.height = Math.max(180, containerEl.clientHeight || 360);
+    canvas.width = Math.max(1, containerEl.clientWidth || 640);
+    canvas.height = Math.max(1, containerEl.clientHeight || 360);
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     containerEl.replaceChildren(canvas);
     attachedCanvas = canvas;
     stageSize = { width: canvas.width, height: canvas.height };
-    cachedGeometry = computeGeometry();
-    drawFixtureCanvas();
+    const resize = () => {
+      canvas.width = Math.max(1, containerEl.clientWidth);
+      canvas.height = Math.max(1, containerEl.clientHeight);
+      stageSize = { width: canvas.width, height: canvas.height };
+      emitState();
+    };
+    resize();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    observer?.observe(containerEl);
 
     const tick = () => {
       if (attachedCanvas === canvas) {
@@ -1381,6 +1397,7 @@ export function createFixtureApiRuntime(
     }
 
     return () => {
+      observer?.disconnect();
       if (attachedRaf !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(attachedRaf);
         attachedRaf = null;

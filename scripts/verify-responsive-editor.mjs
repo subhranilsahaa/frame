@@ -58,6 +58,20 @@ try {
             });
         });
         assert.deepEqual(clippedControls, [], `${name}/${fixture}: clipped toolbar controls`);
+        if (name === 'laptop' && fixture === 'loaded-video-small') {
+          const zoom = page.getByRole('combobox', { name: 'Stage zoom level' });
+          await zoom.selectOption('0.5');
+          assert.equal(await zoom.inputValue(), '0.5', '50% must remain selected');
+          await zoom.selectOption('1');
+          assert.equal(await zoom.inputValue(), '1', '100% must remain selected');
+          const stage = await page.getByTestId('preview-container').boundingBox();
+          assert.ok(stage);
+          await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+          await page.mouse.wheel(0, -120);
+          await page.waitForFunction(() => Number(document.querySelector('[aria-label="Stage zoom level"]')?.value) > 1);
+          await page.getByRole('button', { name: 'Zoom fit' }).click();
+          assert.equal(await zoom.inputValue(), 'fit');
+        }
         if (fixture !== 'loaded-photo') {
           assert.ok(await page.getByTestId('timeline-track-header').count() >= 2, `${name}: hidden tracks`);
         }

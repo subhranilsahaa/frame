@@ -107,7 +107,7 @@ export default function EditorUI() {
 | `beginScrub` | `{ timeSec: number }` | Enters throttled scrubbing mode. | Not undoable | Always enabled | — |
 | `scrubTo` | `{ timeSec: number }` | Updates scrub target position. | Not undoable | Always enabled | — |
 | `endScrub` | `Record<string, never>` | Exits scrubbing mode. | Not undoable | Always enabled | — |
-| `setStageZoom` | `{ zoom: number \| 'fit' \| 'fill' \| '50%' \| '100%' }` | Sets preview stage zoom (`fit`, `fill`, `50%`, `100%`, or numeric scale). | Not undoable | Always enabled | — |
+| `setStageZoom` | `{ zoom: number \| 'fit' \| 'fill' \| '50%' \| '100%' }` | Sets preview stage zoom (`fit`, `fill`, or actual media pixel scale: `50%` = 0.5, `100%` = 1). | Not undoable | Always enabled | — |
 | `setStagePan` | `{ x: number; y: number }` | Sets stage pan offset in container pixels. | Not undoable | Always enabled | — |
 | `setCompareMode` | `{ mode: CompareMode; splitPosition?: number }` | Switches preview between `off`, `hold` original, and `split` divider. | Not undoable | Always enabled | — |
 | `setGuides` | `{ safeArea?: boolean; ruleOfThirds?: boolean }` | Shows or hides safe-area and rule-of-thirds overlays. | Not undoable | Always enabled | — |

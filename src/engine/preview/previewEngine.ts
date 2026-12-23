@@ -3,7 +3,7 @@ import {
   createDefaultAdjustments,
   createDefaultTransform,
 } from '../project-model/defaults';
-import { getClipEffectiveDuration } from '../project-model/math';
+import { computeStageViewport, getClipEffectiveDuration } from '../project-model/math';
 import { FILTER_PRESETS } from '../project-model/presets';
 import type {
   Clip,
@@ -187,7 +187,8 @@ export class PreviewEngine {
   setStageZoom(zoom: number | 'fit' | 'fill' | '50%' | '100%'): void {
     if (zoom === '50%') this.stageZoom = 0.5;
     else if (zoom === '100%') this.stageZoom = 1;
-    else this.stageZoom = zoom;
+    else this.stageZoom = typeof zoom === 'number' ? Math.max(0.01, Math.min(8, Number.isFinite(zoom) ? zoom : 1)) : zoom;
+    if (zoom === 'fit' || zoom === 'fill') { this.panX = 0; this.panY = 0; }
     this.recomputeGeometry();
     this.scheduleRender();
   }
@@ -409,8 +410,8 @@ export class PreviewEngine {
     containerEl.replaceChildren(canvas);
 
     const rect = containerEl.getBoundingClientRect();
-    const w = Math.max(160, Math.round(rect.width || containerEl.clientWidth || 640));
-    const h = Math.max(120, Math.round(rect.height || containerEl.clientHeight || 360));
+    const w = Math.max(1, Math.round(rect.width || containerEl.clientWidth || 640));
+    const h = Math.max(1, Math.round(rect.height || containerEl.clientHeight || 360));
     const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
 
     let ro: ResizeObserver | null = null;
@@ -418,8 +419,8 @@ export class PreviewEngine {
       ro = new ResizeObserver((entries) => {
         const entry = entries[0];
         if (!entry || !this.attached) return;
-        const cw = Math.max(160, Math.round(entry.contentRect.width));
-        const ch = Math.max(120, Math.round(entry.contentRect.height));
+        const cw = Math.max(1, Math.round(entry.contentRect.width));
+        const ch = Math.max(1, Math.round(entry.contentRect.height));
         if (cw !== this.attached.width || ch !== this.attached.height) {
           this.attached.width = cw;
           this.attached.height = ch;
@@ -1173,8 +1174,10 @@ export class PreviewEngine {
   private getScratchCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
+    const maxDim = Math.min(4096, this.capabilities.maxCanvasDimension);
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     return { canvas, ctx };
@@ -1264,6 +1267,8 @@ export class PreviewEngine {
     const w = this.attached?.width ?? 800;
     const h = this.attached?.height ?? 450;
     this.stageGeometry = this.computeGeometry(w, h);
+    this.panX = this.stageGeometry.panX;
+    this.panY = this.stageGeometry.panY;
     this.emitGeometry();
   }
 
@@ -1287,23 +1292,8 @@ export class PreviewEngine {
       }
     }
 
-    const fitScale = Math.min(cw / Math.max(1, mediaW), ch / Math.max(1, mediaH));
-    const fillScale = Math.max(cw / Math.max(1, mediaW), ch / Math.max(1, mediaH));
-    const effectiveZoom =
-      this.stageZoom === 'fit'
-        ? fitScale
-        : this.stageZoom === 'fill'
-          ? fillScale
-          : Math.max(0.1, Math.min(8, this.stageZoom)) * fitScale;
-
-    const drawW = mediaW * effectiveZoom;
-    const drawH = mediaH * effectiveZoom;
-    const mediaRect: StageRect = {
-      x: (cw - drawW) / 2 + this.panX,
-      y: (ch - drawH) / 2 + this.panY,
-      width: drawW,
-      height: drawH,
-    };
+    const viewport = computeStageViewport(cw, ch, mediaW, mediaH, this.stageZoom, this.panX, this.panY);
+    const { mediaRect, effectiveZoom } = viewport;
 
     let cropRect: StageRect | null = null;
     if (this.project.mode === 'photo' && this.project.activePhotoMediaId) {
@@ -1362,8 +1352,8 @@ export class PreviewEngine {
       overlayBoxes,
       zoom: this.stageZoom,
       effectiveZoom,
-      panX: this.panX,
-      panY: this.panY,
+      panX: viewport.panX,
+      panY: viewport.panY,
       compareMode: this.compareMode,
       compareSplitPosition: this.compareSplitPosition,
       safeAreaGuides: this.safeAreaGuides,

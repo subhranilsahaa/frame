@@ -978,7 +978,7 @@ export const COMMAND_REGISTRY: Record<CommandId, CommandMetadata> = {
     shortcut: null,
     modes: ALL_MODES,
     category: 'stage',
-    effect: 'Sets preview stage zoom (`fit`, `fill`, `50%`, `100%`, or numeric scale).',
+    effect: 'Sets preview stage zoom (`fit`, `fill`, or actual media pixel scale: `50%` = 0.5, `100%` = 1).',
     canReasons: 'Always enabled',
   },
   setStagePan: {
