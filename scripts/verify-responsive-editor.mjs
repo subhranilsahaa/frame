@@ -1,4 +1,4 @@
-/* global document */
+/* global document, DOMMatrix, getComputedStyle */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -58,6 +58,39 @@ try {
             });
         });
         assert.deepEqual(clippedControls, [], `${name}/${fixture}: clipped toolbar controls`);
+        if (name === 'desktop' && fixture === 'loaded-video-small') {
+          const lanes = page.getByTestId('timeline-lanes-scroll');
+          const ruler = page.getByTestId('timeline-ruler');
+          await lanes.evaluate((el) => { el.scrollLeft = 120; });
+          const bounds = await lanes.boundingBox();
+          const rulerBounds = await ruler.boundingBox();
+          assert.ok(bounds && rulerBounds);
+          const scroll = await lanes.evaluate((el) => el.scrollLeft);
+          await page.mouse.click(bounds.x + 100, rulerBounds.y + 12);
+          const playheadOffset = await page.getByTestId('timeline-playhead').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+          assert.ok(Math.abs(playheadOffset - (scroll + 100)) < 3, 'Ruler seek must account for scroll exactly once');
+          const slider = page.getByRole('slider', { name: 'Timeline zoom' });
+          const previousPps = Number(await slider.inputValue());
+          const initialScroll = await lanes.evaluate((el) => el.scrollLeft);
+          await page.mouse.move(bounds.x + 150, rulerBounds.y + 12);
+          await page.keyboard.down('Control');
+          await page.mouse.wheel(0, -120);
+          await page.keyboard.up('Control');
+          await page.waitForFunction((old) => Number(document.querySelector('[aria-label="Timeline zoom"]')?.value) > old, previousPps);
+          const nextPps = Number(await slider.inputValue());
+          const nextScroll = await lanes.evaluate((el) => el.scrollLeft);
+          assert.ok(Math.abs((nextScroll + 150) / nextPps - (initialScroll + 150) / previousPps) < 0.07, 'Wheel zoom must keep the cursor time fixed');
+        }
+        if (name === 'phone' && fixture === 'loaded-video-small') {
+          const lanes = page.getByTestId('timeline-lanes-scroll');
+          await lanes.evaluate((el) => { el.scrollLeft = 180; });
+          await page.waitForTimeout(250);
+          const timecode = page.getByTestId('timeline-toolbar').locator('.tabular-tc');
+          const time = await timecode.textContent();
+          await page.getByRole('button', { name: 'Zoom in timeline' }).click();
+          await page.waitForTimeout(250);
+          assert.equal(await timecode.textContent(), time, 'Mobile timeline zoom must preserve the playhead time');
+        }
         if (name === 'laptop' && fixture === 'loaded-video-small') {
           const zoom = page.getByRole('combobox', { name: 'Stage zoom level' });
           await zoom.selectOption('0.5');

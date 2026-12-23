@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -100,6 +100,8 @@ export function Timeline({
   const playheadLineRef = useRef<HTMLDivElement | null>(null);
   const trackLaneRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const programmaticScrollRef = useRef(false);
+  const lastScrollLeftRef = useRef(0);
+  const pendingZoomScrollRef = useRef<number | null>(null);
   const mobileScrollActiveRef = useRef(false);
   const mobileScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -122,7 +124,7 @@ export function Timeline({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
   const activeTouchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchStateRef = useRef<{ startDist: number; startPps: number; anchorSec: number; anchorOffsetX: number } | null>(null);
+  const pinchStateRef = useRef<{ startDist: number; startPps: number } | null>(null);
   const touchPressTimerRef = useRef<{ timer: ReturnType<typeof setTimeout>; startX: number; startY: number } | null>(null);
 
   const clearTouchPressTimer = () => {
@@ -155,11 +157,11 @@ export function Timeline({
 
   // Direct DOM playhead movement without React re-renders + desktop auto-follow
   useEffect(() => {
-    const updateLine = (timeSec: number) => {
+    const updateLine = (timeSec: number, follow = true) => {
       const x = timeToPixels(timeSec, pps);
       if (playheadLineRef.current && !isMobile) {
         playheadLineRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
-        if (lanesScrollRef.current && settings.followPlayhead !== false && dragStateRef.current.kind !== 'scrub') {
+        if (lanesScrollRef.current && follow && settings.followPlayhead !== false && dragStateRef.current.kind !== 'scrub') {
           const el = lanesScrollRef.current;
           const viewLeft = el.scrollLeft;
           const viewRight = viewLeft + el.clientWidth;
@@ -171,14 +173,42 @@ export function Timeline({
       if (lanesScrollRef.current && isMobile && !mobileScrollActiveRef.current) {
         programmaticScrollRef.current = true;
         lanesScrollRef.current.scrollLeft = Math.max(0, x);
+        lastScrollLeftRef.current = lanesScrollRef.current.scrollLeft;
         requestAnimationFrame(() => {
           programmaticScrollRef.current = false;
         });
       }
     };
-    updateLine(getPlayheadSnapshot().currentTimeSec);
+    updateLine(getPlayheadSnapshot().currentTimeSec, false);
     return subscribePlayhead((state) => updateLine(state.currentTimeSec));
   }, [pps, isMobile, settings.followPlayhead]);
+
+  // Apply desktop cursor-anchored zoom after React has resized the lanes.
+  useLayoutEffect(() => {
+    if (!lanesScrollRef.current || pendingZoomScrollRef.current === null) return;
+    lanesScrollRef.current.scrollLeft = pendingZoomScrollRef.current;
+    pendingZoomScrollRef.current = null;
+  }, [pps]);
+
+  const hasTimelineLanes = Object.keys(project.tracksById).length > 0 || Object.keys(project.clipsById).length > 0;
+  useEffect(() => {
+    const el = lanesScrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const nextPps = Math.max(15, Math.min(240, pps + (e.deltaY < 0 ? 12 : -12)));
+      if (nextPps === pps) return;
+      if (!isMobile) {
+        const offsetX = e.clientX - el.getBoundingClientRect().left;
+        const anchorSec = pixelsToTime(offsetX + el.scrollLeft, pps);
+        pendingZoomScrollRef.current = Math.max(0, timeToPixels(anchorSec, nextPps) - offsetX);
+      }
+      void dispatch({ id: 'setTimelineZoom', args: { pixelsPerSecond: nextPps } });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [pps, isMobile, hasTimelineLanes, project.mode]);
 
   useEffect(() => {
     return () => {
@@ -229,7 +259,7 @@ export function Timeline({
 
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!lanesScrollRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = lanesScrollRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left + lanesScrollRef.current.scrollLeft - (isMobile ? lanesScrollRef.current.clientWidth / 2 : 0);
     const t = pixelsToTime(Math.max(0, x), pps);
     dragStateRef.current = { kind: 'scrub', startClientX: e.clientX, startClientY: e.clientY, origStartSec: t, origTrimIn: 0, origTrimOut: 0 };
@@ -241,30 +271,30 @@ export function Timeline({
     const ds = dragStateRef.current;
     if (!lanesScrollRef.current) return;
     if (ds.kind === 'marker' && ds.markerId) {
-      const rect = e.currentTarget.getBoundingClientRect();
+      const rect = lanesScrollRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left + lanesScrollRef.current.scrollLeft - (isMobile ? lanesScrollRef.current.clientWidth / 2 : 0);
       const t = pixelsToTime(Math.max(0, x), pps);
       void dispatch({ id: 'updateMarker', args: { markerId: ds.markerId, timeSec: t, coalesce: true } });
       return;
     }
     if (ds.kind === 'in-handle') {
-      const rect = e.currentTarget.getBoundingClientRect();
+      const rect = lanesScrollRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left + lanesScrollRef.current.scrollLeft - (isMobile ? lanesScrollRef.current.clientWidth / 2 : 0);
       const t = pixelsToTime(Math.max(0, x), pps);
       void dispatch({ id: 'setInPoint', args: { timeSec: t } });
       return;
     }
     if (ds.kind === 'out-handle') {
-      const rect = e.currentTarget.getBoundingClientRect();
+      const rect = lanesScrollRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left + lanesScrollRef.current.scrollLeft - (isMobile ? lanesScrollRef.current.clientWidth / 2 : 0);
       const t = pixelsToTime(Math.max(0, x), pps);
       void dispatch({ id: 'setOutPoint', args: { timeSec: t } });
       return;
     }
     if (ds.kind !== 'scrub') return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = lanesScrollRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left + lanesScrollRef.current.scrollLeft - (isMobile ? lanesScrollRef.current.clientWidth / 2 : 0);
-    const t = pixelsToTime(Math.max(0, x), pps);
+    const t = isMobile ? Math.max(0, ds.origStartSec + (e.clientX - ds.startClientX) / pps) : pixelsToTime(Math.max(0, x), pps);
     void dispatch({ id: 'scrubTo', args: { timeSec: t } });
   };
 
@@ -834,16 +864,15 @@ export function Timeline({
                 const p0 = pts[0]!;
                 const p1 = pts[1]!;
                 const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-                const midX = (p0.x + p1.x) / 2;
-                const el = lanesScrollRef.current;
-                const rect = el.getBoundingClientRect();
-                const offsetX = midX - rect.left;
-                const anchorSec = pixelsToTime(Math.max(0, offsetX + el.scrollLeft), pps);
-                pinchStateRef.current = { startDist: Math.max(12, dist), startPps: pps, anchorSec, anchorOffsetX: offsetX };
-                clearTouchPressTimer();
-                if (dragStateRef.current.kind === 'move') {
-                  dragStateRef.current.kind = null;
+                pinchStateRef.current = { startDist: Math.max(12, dist), startPps: pps };
+                e.stopPropagation();
+                if (mobileScrollTimerRef.current) clearTimeout(mobileScrollTimerRef.current);
+                if (mobileScrollActiveRef.current || dragStateRef.current.kind === 'scrub') {
+                  mobileScrollActiveRef.current = false;
+                  void dispatch({ id: 'endScrub' });
                 }
+                dragStateRef.current.kind = null;
+                clearTouchPressTimer();
               }
             }}
             onPointerMoveCapture={(e) => {
@@ -856,16 +885,9 @@ export function Timeline({
                 const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
                 const scale = dist / pinchStateRef.current.startDist;
                 const nextPps = Math.max(15, Math.min(240, Math.round(pinchStateRef.current.startPps * scale)));
-                const anchor = pinchStateRef.current;
+                e.stopPropagation();
                 if (nextPps !== pps) {
-                  void dispatch({ id: 'setTimelineZoom', args: { pixelsPerSecond: nextPps } }).then(() => {
-                    if (lanesScrollRef.current) {
-                      lanesScrollRef.current.scrollLeft = Math.max(
-                        0,
-                        timeToPixels(anchor.anchorSec, nextPps) - anchor.anchorOffsetX
-                      );
-                    }
-                  });
+                  void dispatch({ id: 'setTimelineZoom', args: { pixelsPerSecond: nextPps } });
                 }
               }
             }}
@@ -881,8 +903,11 @@ export function Timeline({
             }}
             onScroll={(e) => {
               if (headersScrollRef.current) headersScrollRef.current.scrollTop = e.currentTarget.scrollTop;
-              if (!isMobile || programmaticScrollRef.current || dragStateRef.current.kind === 'scrub') return;
-              const t = pixelsToTime(Math.max(0, e.currentTarget.scrollLeft), pps);
+              const scrollLeft = e.currentTarget.scrollLeft;
+              const movedHorizontally = Math.abs(scrollLeft - lastScrollLeftRef.current) > 0.5;
+              lastScrollLeftRef.current = scrollLeft;
+              if (!movedHorizontally || !isMobile || programmaticScrollRef.current || pinchStateRef.current || dragStateRef.current.kind === 'scrub') return;
+              const t = pixelsToTime(Math.max(0, scrollLeft), pps);
               if (!mobileScrollActiveRef.current) {
                 mobileScrollActiveRef.current = true;
                 void dispatch({ id: 'beginScrub', args: { timeSec: t } });
@@ -897,25 +922,6 @@ export function Timeline({
                 void dispatch({ id: 'endScrub' });
               }, 140);
             }}
-            onWheel={(e) => {
-              if ((e.ctrlKey || e.metaKey) && lanesScrollRef.current) {
-                e.preventDefault();
-                const el = lanesScrollRef.current;
-                const rect = el.getBoundingClientRect();
-                const offsetX = e.clientX - rect.left;
-                const anchorSec = pixelsToTime(offsetX + el.scrollLeft, pps);
-                const delta = e.deltaY < 0 ? 12 : -12;
-                const nextPps = Math.max(15, Math.min(240, pps + delta));
-                void dispatch({
-                  id: 'setTimelineZoom',
-                  args: { pixelsPerSecond: nextPps },
-                }).then(() => {
-                  if (lanesScrollRef.current) {
-                    lanesScrollRef.current.scrollLeft = Math.max(0, timeToPixels(anchorSec, nextPps) - offsetX);
-                  }
-                });
-              }
-            }}
             style={{
               flex: 1,
               overflow: 'auto',
@@ -925,7 +931,7 @@ export function Timeline({
           >
             <div
               style={{
-                width: `${totalWidthPx}px`,
+                width: isMobile ? `calc(${totalWidthPx}px + 100%)` : `${totalWidthPx}px`,
                 minWidth: '100%',
                 position: 'relative',
                 paddingLeft: isMobile ? '50%' : '0',
@@ -938,6 +944,7 @@ export function Timeline({
                 onPointerDown={handleRulerPointerDown}
                 onPointerMove={handleRulerPointerMove}
                 onPointerUp={handleRulerPointerUp}
+                onPointerCancel={handleRulerPointerUp}
                 style={{
                   height: isMobile ? '44px' : '26px',
                   position: 'sticky',
