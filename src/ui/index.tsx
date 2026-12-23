@@ -109,15 +109,8 @@ function EditorWorkspace(): React.ReactElement {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const hasWork = Object.keys(project.clipsById).length > 0 || media.items.length > 0;
-  const showHomeScreen = homeRequestedByUser
-    ? true
-    : homeDismissedSession || hasWork
-      ? false
-      : homeQuery === 'force'
-        ? true
-        : homeQuery === 'suppress' || dontShowAgain
-          ? false
-          : true;
+  const showHomeScreen = homeRequestedByUser || (!homeDismissedSession &&
+    (homeQuery === 'force' || (!hasWork && homeQuery !== 'suppress' && !dontShowAgain)));
 
   const dismissHomeToEditor = useCallback((options?: { pulseImport?: boolean }) => {
     setHomeRequestedByUser(false);

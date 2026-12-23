@@ -80,6 +80,21 @@ try {
           const nextPps = Number(await slider.inputValue());
           const nextScroll = await lanes.evaluate((el) => el.scrollLeft);
           assert.ok(Math.abs((nextScroll + 150) / nextPps - (initialScroll + 150) / previousPps) < 0.07, 'Wheel zoom must keep the cursor time fixed');
+          const divider = page.getByRole('separator', { name: 'Resize preview stage and timeline' });
+          const dividerBounds = await divider.boundingBox();
+          assert.ok(dividerBounds);
+          const dividerX = dividerBounds.x + dividerBounds.width / 2;
+          const dividerY = dividerBounds.y + dividerBounds.height / 2;
+          await page.mouse.move(dividerX, dividerY);
+          await page.mouse.down();
+          await page.mouse.move(dividerX, dividerY - 30);
+          const resizedPct = await divider.getAttribute('aria-valuenow');
+          assert.notEqual(resizedPct, '56', 'Dragging must resize stage');
+          await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+          await page.mouse.move(dividerX, dividerY + 100);
+          assert.equal(await divider.getAttribute('aria-valuenow'), resizedPct, 'Resizing must end on window blur');
+          await page.mouse.up();
+          await divider.dblclick();
         }
         if (name === 'phone' && fixture === 'loaded-video-small') {
           const lanes = page.getByTestId('timeline-lanes-scroll');

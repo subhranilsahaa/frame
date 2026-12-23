@@ -54,6 +54,26 @@ describe('Prompt 2: HomeScreen Hero & Onboarding', () => {
     expect(screen.queryByTestId('desktop-shell')).not.toBeNull();
   });
 
+  it('honors an explicit home=1 even when a project is loaded', () => {
+    window.history.replaceState({}, '', '/?home=1&fixture=loaded-video-small');
+    localStorage.setItem('frame-skip-hero', '1');
+    activeRuntime = createFixtureApiRuntime('loaded-video-small');
+    const existingProject = activeRuntime.getProject().name;
+    render(<ApiProvider runtime={activeRuntime}><EditorUI /></ApiProvider>);
+    expect(screen.queryByTestId('home-screen')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('home-skip-btn'));
+    expect(screen.queryByTestId('desktop-shell')).not.toBeNull();
+    expect(activeRuntime.getProject().name).toBe(existingProject);
+  });
+
+  it('opens the editor with corrupt stored layout settings', () => {
+    localStorage.setItem('frame-split-by-mode', 'null');
+    activeRuntime = createFixtureApiRuntime('loaded-video-small');
+    render(<ApiProvider runtime={activeRuntime}><EditorUI /></ApiProvider>);
+    expect(screen.queryByTestId('desktop-shell')).not.toBeNull();
+    expect(screen.getByRole('separator', { name: 'Resize preview stage and timeline' }).getAttribute('aria-valuenow')).toBe('56');
+  });
+
   it('lets the user return to HomeScreen via the Home button without losing project edits', async () => {
     activeRuntime = createFixtureApiRuntime('loaded-video-small');
     render(

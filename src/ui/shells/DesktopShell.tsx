@@ -47,6 +47,7 @@ import { PropertiesInspector } from '../components/PropertiesInspector';
 import { Timeline } from '../components/Timeline';
 import { Button } from '../components/ui/Button';
 import { SliderControl } from '../components/ui/Controls';
+import { DEFAULT_SPLIT, readSplitPreferences } from './layoutPreferences';
 
 export interface ShellCommonProps {
   isTablet: boolean;
@@ -147,7 +148,34 @@ export function DesktopShell({
     return () => {
       dragCleanupRef.current?.();
     };
-  }, []);
+  }, [project.mode, isTablet, leftCollapsed, rightCollapsed]);
+
+  // One active resize at a time. Capture loss, cancellation and window blur
+  // must all end a drag, otherwise the next pointer movement keeps resizing.
+  const beginPaneDrag = (event: React.PointerEvent<HTMLDivElement>, onDrag: (move: PointerEvent) => void) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    dragCleanupRef.current?.();
+    const target = event.currentTarget;
+    const pointerId = event.pointerId;
+    const move = (e: PointerEvent) => { if (e.pointerId === pointerId) onDrag(e); };
+    const finish = (e: PointerEvent) => { if (e.pointerId === pointerId) cleanup(); };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', cleanup);
+      target.removeEventListener('lostpointercapture', finish);
+      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
+      dragCleanupRef.current = null;
+    };
+    dragCleanupRef.current = cleanup;
+    target.setPointerCapture?.(pointerId);
+    target.addEventListener('lostpointercapture', finish);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', cleanup);
+  };
 
   useEffect(() => {
     if (!isTablet || rightCollapsed) return;
@@ -199,12 +227,11 @@ export function DesktopShell({
   }, [activeVisualTarget]);
   const [splitPctByMode, setSplitPctByMode] = useState<Record<EditorMode, number>>(() => {
     try {
-      const raw = localStorage.getItem('frame-split-by-mode');
-      if (raw) return JSON.parse(raw) as Record<EditorMode, number>;
+      return readSplitPreferences(localStorage.getItem('frame-split-by-mode'));
     } catch {
       // ignore
     }
-    return { photo: 75, video: 56, audio: 46 };
+    return { ...DEFAULT_SPLIT };
   });
 
   const splitPct = splitPctByMode[project.mode] ?? 56;
@@ -612,17 +639,8 @@ export function DesktopShell({
               }}
               onPointerDown={(e) => {
                 const startX = e.clientX;
-                const startW = leftWidthPx;
-                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                const onMove = (mv: PointerEvent) => updateLeftWidth(startW + (mv.clientX - startX));
-                const cleanup = () => {
-                  window.removeEventListener('pointermove', onMove);
-                  window.removeEventListener('pointerup', cleanup);
-                  dragCleanupRef.current = null;
-                };
-                dragCleanupRef.current = cleanup;
-                window.addEventListener('pointermove', onMove);
-                window.addEventListener('pointerup', cleanup);
+                const startW = e.currentTarget.parentElement?.getBoundingClientRect().width ?? leftWidthPx;
+                beginPaneDrag(e, (mv) => updateLeftWidth(startW + mv.clientX - startX));
               }}
               style={{
                 width: '5px',
@@ -717,8 +735,7 @@ export function DesktopShell({
                 aria-valuemax={82}
                 title="Drag or press ArrowUp/Down to resize; double-click to reset"
                 onDoubleClick={() => {
-                  const def: Record<EditorMode, number> = { photo: 75, video: 56, audio: 46 };
-                  updateSplit(def[project.mode] ?? 56);
+                  updateSplit(DEFAULT_SPLIT[project.mode]);
                 }}
                 onKeyDown={(e) => {
                   const step = e.shiftKey ? 5 : 2;
@@ -729,19 +746,8 @@ export function DesktopShell({
                   const parent = e.currentTarget.parentElement;
                   if (!parent) return;
                   const parentRect = parent.getBoundingClientRect();
-                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                  const onMove = (mv: PointerEvent) => {
-                    const pct = ((mv.clientY - parentRect.top) / Math.max(100, parentRect.height)) * 100;
-                    updateSplit(pct);
-                  };
-                  const onUp = () => {
-                    window.removeEventListener('pointermove', onMove);
-                    window.removeEventListener('pointerup', onUp);
-                    dragCleanupRef.current = null;
-                  };
-                  dragCleanupRef.current = onUp;
-                  window.addEventListener('pointermove', onMove);
-                  window.addEventListener('pointerup', onUp);
+                  const startY = e.clientY;
+                  beginPaneDrag(e, (mv) => updateSplit(splitPct + ((mv.clientY - startY) / Math.max(100, parentRect.height)) * 100));
                 }}
                 style={{
                   height: '6px',
@@ -820,17 +826,8 @@ export function DesktopShell({
                 }}
                 onPointerDown={(e) => {
                   const startX = e.clientX;
-                  const startW = rightWidthPx;
-                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                  const onMove = (mv: PointerEvent) => updateRightWidth(startW - (mv.clientX - startX));
-                  const cleanup = () => {
-                    window.removeEventListener('pointermove', onMove);
-                    window.removeEventListener('pointerup', cleanup);
-                    dragCleanupRef.current = null;
-                  };
-                  dragCleanupRef.current = cleanup;
-                  window.addEventListener('pointermove', onMove);
-                  window.addEventListener('pointerup', cleanup);
+                  const startW = e.currentTarget.parentElement?.getBoundingClientRect().width ?? rightWidthPx;
+                  beginPaneDrag(e, (mv) => updateRightWidth(startW - (mv.clientX - startX)));
                 }}
                 style={{
                   width: '5px',
