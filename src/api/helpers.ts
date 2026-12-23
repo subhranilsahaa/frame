@@ -211,15 +211,14 @@ export function containerRectToNormalizedCrop(
   if (mediaRect.width <= 0 || mediaRect.height <= 0) {
     return { x: 0, y: 0, width: 1, height: 1 };
   }
-  const x = clamp01((rect.x - mediaRect.x) / mediaRect.width);
-  const y = clamp01((rect.y - mediaRect.y) / mediaRect.height);
-  const maxW = Math.max(0.05, 1 - x);
-  const maxH = Math.max(0.05, 1 - y);
+  const minSize = 0.000001;
+  const x = Math.min(1 - minSize, clamp01((rect.x - mediaRect.x) / mediaRect.width));
+  const y = Math.min(1 - minSize, clamp01((rect.y - mediaRect.y) / mediaRect.height));
   return {
     x,
     y,
-    width: Math.max(0.05, Math.min(maxW, rect.width / mediaRect.width)),
-    height: Math.max(0.05, Math.min(maxH, rect.height / mediaRect.height)),
+    width: Math.max(minSize, Math.min(1 - x, rect.width / mediaRect.width)),
+    height: Math.max(minSize, Math.min(1 - y, rect.height / mediaRect.height)),
   };
 }
 

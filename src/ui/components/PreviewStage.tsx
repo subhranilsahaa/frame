@@ -4,7 +4,6 @@ import {
   Columns2,
   Crop,
   Eye,
-  FlipHorizontal,
   Grid3X3,
   Hand,
   Maximize,
@@ -15,7 +14,6 @@ import {
   Play,
   RefreshCw,
   Repeat,
-  RotateCw,
   Upload,
   Volume2,
   VolumeX,
@@ -47,6 +45,7 @@ import { ProgressBar } from './ui/Controls';
 import { Menu } from './ui/Menu';
 import { useModalOpen } from './ui/ModalContext';
 import { Select } from './ui/Select';
+import { resizeCropRect } from './cropGeometry';
 
 function IsolatedTimecode({ fps, durationSec }: { fps: number; durationSec: number }): React.ReactElement {
   const playhead = usePlayhead();
@@ -187,7 +186,7 @@ export function PreviewStage({
     if (baseTransform?.crop) {
       return baseTransform.crop;
     }
-    return { x: 0.08, y: 0.08, width: 0.84, height: 0.84 };
+    return { x: 0, y: 0, width: 1, height: 1 };
   }, [baseTransform]);
 
   const currentTargetKey = `${project.mode}:${activeTargetId ?? 'none'}`;
@@ -498,68 +497,10 @@ export function PreviewStage({
     if (g.type === 'crop' && g.initialCrop && g.handle && overlayLayerRef.current) {
       const mr = geometry.mediaRect;
       const initRect = normalizedCropToContainerRect(g.initialCrop, geometry);
-      const dx = e.clientX - g.startX;
-      const dy = e.clientY - g.startY;
-      const minSize = 32;
-      const mrRight = mr.x + mr.width;
-      const mrBottom = mr.y + mr.height;
-      const nextRect = { ...initRect };
-
-      if (g.handle === 'move') {
-        nextRect.x = Math.max(mr.x, Math.min(mrRight - nextRect.width, initRect.x + dx));
-        nextRect.y = Math.max(mr.y, Math.min(mrBottom - nextRect.height, initRect.y + dy));
-      } else {
-        let left = initRect.x;
-        let top = initRect.y;
-        let right = initRect.x + initRect.width;
-        let bottom = initRect.y + initRect.height;
-
-        if (g.handle.includes('w')) {
-          left = Math.max(mr.x, Math.min(right - minSize, initRect.x + dx));
-        }
-        if (g.handle.includes('e')) {
-          right = Math.min(mrRight, Math.max(left + minSize, initRect.x + initRect.width + dx));
-        }
-        if (g.handle.includes('n')) {
-          top = Math.max(mr.y, Math.min(bottom - minSize, initRect.y + dy));
-        }
-        if (g.handle.includes('s')) {
-          bottom = Math.min(mrBottom, Math.max(top + minSize, initRect.y + initRect.height + dy));
-        }
-
-        let w = right - left;
-        let h = bottom - top;
-        const lockedRatio = getTargetCropRatio(cropAspect, mr);
-        if (lockedRatio) {
-          if (g.handle === 'n' || g.handle === 's') {
-            w = Math.max(minSize, h * lockedRatio);
-            const cx = (initRect.x + initRect.x + initRect.width) / 2;
-            const maxHalf = Math.min(cx - mr.x, mrRight - cx);
-            w = Math.min(w, maxHalf * 2);
-            h = w / lockedRatio;
-            left = cx - w / 2;
-            right = cx + w / 2;
-            if (g.handle === 'n') top = bottom - h;
-            else bottom = top + h;
-          } else {
-            const availH = g.handle.includes('n') ? bottom - mr.y : mrBottom - top;
-            h = Math.max(minSize, w / lockedRatio);
-            if (h > availH) {
-              h = availH;
-              w = h * lockedRatio;
-            }
-            if (g.handle.includes('w')) left = right - w;
-            else right = left + w;
-            if (g.handle.includes('n')) top = bottom - h;
-            else bottom = top + h;
-          }
-        }
-
-        nextRect.x = left;
-        nextRect.y = top;
-        nextRect.width = right - left;
-        nextRect.height = bottom - top;
-      }
+      const nextRect = resizeCropRect(
+        initRect, mr, g.handle, e.clientX - g.startX, e.clientY - g.startY,
+        getTargetCropRatio(cropAspect, mr)
+      );
 
       const normCrop = containerRectToNormalizedCrop(nextRect, geometry);
       setCropTargetKey(currentTargetKey);
@@ -1058,28 +999,17 @@ export function PreviewStage({
                     aria-label={`Crop handle ${h}`}
                     onKeyDown={(e) => {
                       const step = e.shiftKey ? 0.05 : 0.01;
-                      let { x, y, width, height } = draftCrop;
-                      if (e.key === 'ArrowLeft') {
-                        e.preventDefault();
-                        if (h.includes('w')) { x = Math.max(0, x - step); width = Math.min(1 - x, width + step); }
-                        else width = Math.max(0.05, width - step);
-                      } else if (e.key === 'ArrowRight') {
-                        e.preventDefault();
-                        if (h.includes('e')) width = Math.min(1 - x, width + step);
-                        else { x = Math.min(1 - 0.05, x + step); width = Math.max(0.05, width - step); }
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        if (h.includes('n')) { y = Math.max(0, y - step); height = Math.min(1 - y, height + step); }
-                        else height = Math.max(0.05, height - step);
-                      } else if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        if (h.includes('s')) height = Math.min(1 - y, height + step);
-                        else { y = Math.min(1 - 0.05, y + step); height = Math.max(0.05, height - step); }
-                      } else {
-                        return;
-                      }
+                      const dx = e.key === 'ArrowLeft' ? -step * geometry.mediaRect.width : e.key === 'ArrowRight' ? step * geometry.mediaRect.width : 0;
+                      const dy = e.key === 'ArrowUp' ? -step * geometry.mediaRect.height : e.key === 'ArrowDown' ? step * geometry.mediaRect.height : 0;
+                      if (!dx && !dy) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const next = resizeCropRect(
+                        normalizedCropToContainerRect(draftCrop, geometry), geometry.mediaRect, h, dx, dy,
+                        getTargetCropRatio(cropAspect, geometry.mediaRect)
+                      );
                       setCropTargetKey(currentTargetKey);
-                      setPendingCrop({ x, y, width, height });
+                      setPendingCrop(containerRectToNormalizedCrop(next, geometry));
                     }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -1124,111 +1054,6 @@ export function PreviewStage({
               })}
             </div>
 
-            {/* Crop Action Bar */}
-            <div
-              data-no-stage-gesture="true"
-              onPointerDown={(e) => e.stopPropagation()}
-              style={{
-                position: 'absolute',
-                left: '50%',
-                bottom: '12px',
-                transform: 'translateX(-50%)',
-                zIndex: 20,
-                pointerEvents: 'auto',
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 10px',
-                borderRadius: 'var(--radius-overlay)',
-                backgroundColor: 'var(--surface-elevated)',
-                border: '1px solid var(--border-strong)',
-                boxShadow: 'var(--shadow-overlay)',
-                maxWidth: '94%',
-              }}
-            >
-              {CROP_RATIOS.map((r) => (
-                <Button
-                  key={r.id}
-                  size="sm"
-                  variant={cropAspect === r.id ? 'primary' : 'ghost'}
-                  onClick={() => {
-                    setCropTargetKey(currentTargetKey);
-                    setCropAspectOverride(r.id);
-                    const targetRatio = getTargetCropRatio(r.id, geometry.mediaRect);
-                    if (targetRatio && geometry.mediaRect.width > 0 && geometry.mediaRect.height > 0) {
-                      const mr = geometry.mediaRect;
-                      let boxW = mr.width * 0.84;
-                      let boxH = boxW / targetRatio;
-                      if (boxH > mr.height * 0.84) {
-                        boxH = mr.height * 0.84;
-                        boxW = boxH * targetRatio;
-                      }
-                      const rect = {
-                        x: mr.x + (mr.width - boxW) / 2,
-                        y: mr.y + (mr.height - boxH) / 2,
-                        width: boxW,
-                        height: boxH,
-                      };
-                      setPendingCrop(containerRectToNormalizedCrop(rect, geometry));
-                    }
-                  }}
-                >
-                  {r.label}
-                </Button>
-              ))}
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Rotate 90 degrees"
-                onClick={() => void dispatch({ id: 'rotateClip', args: { targetId: activeTargetId ?? undefined, degrees: 90 } })}
-              >
-                <RotateCw size={16} aria-hidden="true" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Flip horizontally"
-                onClick={() => void dispatch({ id: 'flipClip', args: { targetId: activeTargetId ?? undefined, axis: 'horizontal' } })}
-              >
-                <FlipHorizontal size={16} aria-hidden="true" />
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="crop-cancel-btn"
-                aria-label="Cancel crop"
-                onClick={() => {
-                  setPendingCrop(null);
-                  setCropAspectOverride(null);
-                  onSetCropMode(false);
-                }}
-              >
-                <X size={16} aria-hidden="true" /> Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                data-testid="crop-apply-btn"
-                aria-label="Commit crop"
-                onClick={() => {
-                  void dispatch({
-                    id: 'setCrop',
-                    args: {
-                      targetId: activeTargetId ?? undefined,
-                      crop: draftCrop,
-                      aspectRatio: cropAspect,
-                      commit: true,
-                    },
-                  });
-                  setPendingCrop(null);
-                  setCropAspectOverride(null);
-                  onSetCropMode(false);
-                }}
-              >
-                <Check size={16} aria-hidden="true" /> Apply
-              </Button>
-            </div>
           </div>
         ) : null}
 
@@ -1377,6 +1202,91 @@ export function PreviewStage({
           </div>
         ) : null}
       </div>
+
+      {cropMode && cropContainerBox ? (
+            <div
+              data-testid="crop-toolbar"
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                flexShrink: 0,
+                justifyContent: 'center',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 10px',
+                backgroundColor: 'var(--surface-elevated)',
+                border: '1px solid var(--border-strong)',
+              }}
+            >
+              {CROP_RATIOS.map((r) => (
+                <Button
+                  key={r.id}
+                  size="sm"
+                  variant={cropAspect === r.id ? 'primary' : 'ghost'}
+                  aria-pressed={cropAspect === r.id}
+                  onClick={() => {
+                    setCropTargetKey(currentTargetKey);
+                    setCropAspectOverride(r.id);
+                    const targetRatio = getTargetCropRatio(r.id, geometry.mediaRect);
+                    if (targetRatio && geometry.mediaRect.width > 0 && geometry.mediaRect.height > 0) {
+                      const mr = geometry.mediaRect;
+                      let boxW = mr.width * 0.84;
+                      let boxH = boxW / targetRatio;
+                      if (boxH > mr.height * 0.84) {
+                        boxH = mr.height * 0.84;
+                        boxW = boxH * targetRatio;
+                      }
+                      const rect = {
+                        x: mr.x + (mr.width - boxW) / 2,
+                        y: mr.y + (mr.height - boxH) / 2,
+                        width: boxW,
+                        height: boxH,
+                      };
+                      setPendingCrop(containerRectToNormalizedCrop(rect, geometry));
+                    }
+                  }}
+                >
+                  {r.label}
+                </Button>
+              ))}
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="crop-cancel-btn"
+                aria-label="Cancel crop"
+                onClick={() => {
+                  setPendingCrop(null);
+                  setCropAspectOverride(null);
+                  onSetCropMode(false);
+                }}
+              >
+                <X size={16} aria-hidden="true" /> Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                data-testid="crop-apply-btn"
+                aria-label="Commit crop"
+                onClick={() => {
+                  void dispatch({
+                    id: 'setCrop',
+                    args: {
+                      targetId: activeTargetId ?? undefined,
+                      crop: draftCrop,
+                      aspectRatio: cropAspect,
+                      commit: true,
+                    },
+                  });
+                  setPendingCrop(null);
+                  setCropAspectOverride(null);
+                  onSetCropMode(false);
+                }}
+              >
+                <Check size={16} aria-hidden="true" /> Apply
+              </Button>
+            </div>
+      ) : null}
 
       {/* Stage Toolbar */}
       <div

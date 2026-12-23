@@ -72,6 +72,33 @@ try {
           await page.getByRole('button', { name: 'Zoom fit' }).click();
           assert.equal(await zoom.inputValue(), 'fit');
         }
+        if (name === 'laptop' && fixture === 'loaded-photo') {
+          await page.getByRole('button', { name: 'Toggle crop mode' }).click();
+          const box = page.getByTestId('crop-frame-box');
+          await box.waitFor();
+          const toolbar = page.getByTestId('crop-toolbar');
+          await toolbar.getByRole('button', { name: '9:16', exact: true }).click();
+          const assertRatio = async () => {
+            const rect = await box.boundingBox();
+            assert.ok(rect && Math.abs(rect.width / rect.height - 9 / 16) < 0.02, 'Crop must stay 9:16');
+            const tools = await toolbar.boundingBox();
+            assert.ok(tools && rect.y + rect.height <= tools.y + 1, 'Crop tools must not obscure crop');
+          };
+          await assertRatio();
+          const handle = page.getByRole('button', { name: 'Crop handle se' });
+          const h = await handle.boundingBox();
+          assert.ok(h);
+          await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(h.x + h.width / 2 - 20, h.y + h.height / 2 - 30, { steps: 4 });
+          await page.mouse.up();
+          await assertRatio();
+          await handle.focus();
+          await page.keyboard.press('ArrowDown');
+          await assertRatio();
+          await page.getByTestId('crop-apply-btn').click();
+          await box.waitFor({ state: 'hidden' });
+        }
         if (fixture !== 'loaded-photo') {
           assert.ok(await page.getByTestId('timeline-track-header').count() >= 2, `${name}: hidden tracks`);
         }

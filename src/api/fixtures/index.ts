@@ -1,4 +1,5 @@
 import { computeStageViewport } from '../../engine/project-model/math';
+import { getTransformedDimensions } from '../../engine/workers/imageProcessing';
 import type { Command, CommandId } from '../commands';
 import { clampTrim, clipOverlapsAt, formatTimecode, getClipDurationSec } from '../helpers';
 import type { EditorApiRuntime } from '../runtime';
@@ -108,6 +109,7 @@ export function createFixtureApiRuntime(
 
   let playhead: PlayheadState = { currentTimeSec: 0, isPlaying: false, playbackRate: 1 };
   let scrub: ScrubState = { isScrubbing: false, scrubTimeSec: 0 };
+  let cropEditing = false;
   let stageZoom: number | 'fit' | 'fill' = 'fit';
   let panX = 0;
   let panY = 0;
@@ -167,7 +169,20 @@ export function createFixtureApiRuntime(
   function computeGeometry(): StageGeometry {
     const cw = stageSize.width;
     const ch = stageSize.height;
-    const viewport = computeStageViewport(cw, ch, project.width, project.height, stageZoom, panX, panY);
+    let width = project.width;
+    let height = project.height;
+    if (project.mode === 'photo' || cropEditing) {
+      const clip = selection.itemType === 'clip' && selection.primaryId ? project.clipsById[selection.primaryId] : null;
+      const mediaId = project.mode === 'photo' ? project.activePhotoMediaId : clip?.mediaId;
+      const item = mediaItems.find((m) => m.id === mediaId);
+      if (item?.width && item.height) {
+        const transform = project.mode === 'photo' && mediaId ? project.photoConfigsByMediaId[mediaId]?.transform : clip?.transform;
+        const dims = cropEditing || !transform ? { width: item.width, height: item.height } : getTransformedDimensions(item.width, item.height, transform, 16384);
+        width = dims.width;
+        height = dims.height;
+      }
+    }
+    const viewport = computeStageViewport(cw, ch, width, height, stageZoom, panX, panY, cropEditing ? 16 : 0);
     const { mediaRect, effectiveZoom } = viewport;
 
     let cropRect = null;
@@ -1360,7 +1375,15 @@ export function createFixtureApiRuntime(
     }
   }
 
-  function attachPreview(containerEl: HTMLElement, _options?: AttachPreviewOptions): () => void {
+  function attachPreview(containerEl: HTMLElement, options?: AttachPreviewOptions): () => void {
+    const nextCropEditing = Boolean(options?.cropMode);
+    if (nextCropEditing !== cropEditing) {
+      stageZoom = 'fit';
+      panX = 0;
+      panY = 0;
+      compareMode = 'off';
+    }
+    cropEditing = nextCropEditing;
     const canvas = document.createElement('canvas');
     canvas.dataset.engineOwned = 'true';
     canvas.dataset.fixturePreview = scenario;

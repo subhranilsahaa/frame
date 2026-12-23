@@ -144,15 +144,14 @@ export function containerRectToNormalizedCrop(
   if (mediaRect.width <= 0 || mediaRect.height <= 0) {
     return { x: 0, y: 0, width: 1, height: 1 };
   }
-  const x = clamp01((rect.x - mediaRect.x) / mediaRect.width);
-  const y = clamp01((rect.y - mediaRect.y) / mediaRect.height);
-  const maxW = Math.max(0.05, 1 - x);
-  const maxH = Math.max(0.05, 1 - y);
+  const minSize = 0.000001;
+  const x = Math.min(1 - minSize, clamp01((rect.x - mediaRect.x) / mediaRect.width));
+  const y = Math.min(1 - minSize, clamp01((rect.y - mediaRect.y) / mediaRect.height));
   return {
     x,
     y,
-    width: Math.max(0.05, Math.min(maxW, rect.width / mediaRect.width)),
-    height: Math.max(0.05, Math.min(maxH, rect.height / mediaRect.height)),
+    width: Math.max(minSize, Math.min(1 - x, rect.width / mediaRect.width)),
+    height: Math.max(minSize, Math.min(1 - y, rect.height / mediaRect.height)),
   };
 }
 
@@ -177,9 +176,9 @@ function clamp01(v: number): number {
 /** Stage zoom is a CSS-pixel/source-pixel ratio; Fit and Fill follow the viewport. */
 export function computeStageViewport(
   cw: number, ch: number, mediaW: number, mediaH: number,
-  zoom: StageGeometry['zoom'], panX: number, panY: number
+  zoom: StageGeometry['zoom'], panX: number, panY: number, fitPadding = 0
 ): Pick<StageGeometry, 'mediaRect' | 'effectiveZoom' | 'panX' | 'panY'> {
-  const fit = Math.min(cw / Math.max(1, mediaW), ch / Math.max(1, mediaH));
+  const fit = Math.min(Math.max(1, cw - 2 * fitPadding) / Math.max(1, mediaW), Math.max(1, ch - 2 * fitPadding) / Math.max(1, mediaH));
   const fill = Math.max(cw / Math.max(1, mediaW), ch / Math.max(1, mediaH));
   const effectiveZoom = zoom === 'fit' ? fit : zoom === 'fill' ? fill : Math.max(0.01, Math.min(8, Number.isFinite(zoom) ? zoom : fit));
   const width = mediaW * effectiveZoom;

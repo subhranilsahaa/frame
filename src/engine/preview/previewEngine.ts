@@ -399,7 +399,15 @@ export class PreviewEngine {
 
   attachPreview(containerEl: HTMLElement, options?: PreviewStageOptions): () => void {
     this.detachCurrent();
-    this.cropEditing = Boolean(options?.cropMode);
+    const nextCropEditing = Boolean(options?.cropMode);
+    if (nextCropEditing !== this.cropEditing) {
+      this.stageZoom = 'fit';
+      this.panX = 0;
+      this.panY = 0;
+      this.compareMode = 'off';
+      if (nextCropEditing) this.pause();
+    }
+    this.cropEditing = nextCropEditing;
 
     const canvas = document.createElement('canvas');
     canvas.dataset.engineOwned = 'true';
@@ -616,14 +624,16 @@ export class PreviewEngine {
 
     try {
       const mr = this.stageGeometry.mediaRect;
-      if (this.project.mode === 'photo') {
+      if (this.cropEditing) {
+        this.renderCropSource(ctx, mr);
+      } else if (this.project.mode === 'photo') {
         this.renderPhotoStage(ctx, mr);
       } else if (this.project.mode === 'audio') {
         this.renderAudioStage(ctx, mr);
       } else {
         this.renderVideoStage(ctx, mr);
       }
-      this.renderGuidesAndOverlays(ctx, mr);
+      if (!this.cropEditing) this.renderGuidesAndOverlays(ctx, mr);
     } catch (err) {
       this.previewStatus = {
         ...this.previewStatus,
@@ -637,6 +647,32 @@ export class PreviewEngine {
 
     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs;
     this.recordFrameTime(elapsed);
+  }
+
+  private getCropSource(): { media: MediaItem; clip: Clip | null } | null {
+    if (this.project.mode === 'photo') {
+      const media = this.project.activePhotoMediaId ? this.mediaById[this.project.activePhotoMediaId] : null;
+      return media ? { media, clip: null } : null;
+    }
+    const clip = this.selectionType === 'clip' && this.selectedIds[0]
+      ? this.project.clipsById[this.selectedIds[0]] : null;
+    const media = clip ? this.mediaById[clip.mediaId] : null;
+    return clip && media && (media.kind === 'photo' || media.kind === 'video') ? { media, clip } : null;
+  }
+
+  /** Crop coordinates are defined in the original media, before resize/rotate/flip. */
+  private renderCropSource(ctx: CanvasRenderingContext2D, rect: StageRect): void {
+    const target = this.getCropSource();
+    if (!target) return;
+    const { media, clip } = target;
+    if (media.kind === 'photo') {
+      const img = this.resolveBitmapOrImage(media.id);
+      if (img) ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height);
+    } else if (clip && media.kind === 'video') {
+      const localTime = Math.max(0, Math.min(getClipEffectiveDuration(clip) - 0.05, this.playhead.currentTimeSec - clip.startSec));
+      const video = this.syncVideoElementForClip(clip, localTime);
+      if (video && video.readyState >= 2) ctx.drawImage(video, rect.x, rect.y, rect.width, rect.height);
+    }
   }
 
   private renderPhotoStage(ctx: CanvasRenderingContext2D, mr: StageRect): void {
@@ -1276,7 +1312,11 @@ export class PreviewEngine {
     let mediaW = this.project.width || 1920;
     let mediaH = this.project.height || 1080;
 
-    if (this.project.mode === 'photo' && this.project.activePhotoMediaId) {
+    const cropTarget = this.cropEditing ? this.getCropSource() : null;
+    if (cropTarget?.media.width && cropTarget.media.height) {
+      mediaW = cropTarget.media.width;
+      mediaH = cropTarget.media.height;
+    } else if (this.project.mode === 'photo' && this.project.activePhotoMediaId) {
       const item = this.mediaById[this.project.activePhotoMediaId];
       if (item?.width && item?.height) {
         const cfg = this.project.photoConfigsByMediaId[this.project.activePhotoMediaId];
@@ -1292,7 +1332,7 @@ export class PreviewEngine {
       }
     }
 
-    const viewport = computeStageViewport(cw, ch, mediaW, mediaH, this.stageZoom, this.panX, this.panY);
+    const viewport = computeStageViewport(cw, ch, mediaW, mediaH, this.stageZoom, this.panX, this.panY, this.cropEditing ? 16 : 0);
     const { mediaRect, effectiveZoom } = viewport;
 
     let cropRect: StageRect | null = null;
