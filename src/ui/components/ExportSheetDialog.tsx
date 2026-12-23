@@ -132,9 +132,7 @@ export function ExportSheetDialog({
       ? [
           {
             value: 'original',
-            label: activePhoto?.width
-              ? `Original (${activePhoto.width}×${activePhoto.height})`
-              : 'Original Size',
+            label: 'Edited image size (no extra resize)',
           },
         ]
       : []),

@@ -126,9 +126,9 @@ export function PropertiesInspector({
   const transform = photoCfg?.transform ?? selectedClip?.transform;
 
   const [resizeDraft, setResizeDraft] = useState<{ key: string; w: number; h: number } | null>(null);
-  const resizeKey = `${targetId ?? 'none'}:${transform?.resizeWidth ?? 'auto'}:${transform?.resizeHeight ?? 'auto'}`;
-  const defaultW = transform?.resizeWidth ?? targetMediaItem?.width ?? project.width ?? 1280;
-  const defaultH = transform?.resizeHeight ?? targetMediaItem?.height ?? project.height ?? 720;
+  const resizeKey = `${targetId ?? 'none'}:${transform?.resizeWidth ?? 'auto'}:${transform?.resizeHeight ?? 'auto'}:${transform?.crop?.width ?? 1}:${transform?.crop?.height ?? 1}`;
+  const defaultW = transform?.resizeWidth ?? Math.max(1, Math.round((targetMediaItem?.width ?? project.width ?? 1280) * (transform?.crop?.width ?? 1)));
+  const defaultH = transform?.resizeHeight ?? Math.max(1, Math.round((targetMediaItem?.height ?? project.height ?? 720) * (transform?.crop?.height ?? 1)));
   const resizeW = resizeDraft && resizeDraft.key === resizeKey ? resizeDraft.w : defaultW;
   const resizeH = resizeDraft && resizeDraft.key === resizeKey ? resizeDraft.h : defaultH;
 

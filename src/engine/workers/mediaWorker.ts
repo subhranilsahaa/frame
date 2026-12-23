@@ -19,6 +19,7 @@ export interface PhotoExportWorkerInput {
   blob: Blob;
   adjustments: Adjustments;
   transform: TransformConfig;
+  outputSize?: { width: number; height: number };
   overlays: Overlay[];
   overlayBlobs: Array<{ mediaId: string; blob: Blob }>;
   format: 'png' | 'jpg' | 'webp';
@@ -113,12 +114,9 @@ const workerApi = {
         overlayMap.set(entry.mediaId, ob);
       }
 
-      const dims = getTransformedDimensions(
-        bitmap.width,
-        bitmap.height,
-        input.transform,
-        input.maxCanvasDim
-      );
+      const dims = input.outputSize
+        ? computeAspectDimensions(input.outputSize.width, input.outputSize.height, input.maxCanvasDim)
+        : getTransformedDimensions(bitmap.width, bitmap.height, input.transform, input.maxCanvasDim);
       const canvas = new OffscreenCanvas(dims.width, dims.height);
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Unable to acquire export OffscreenCanvas 2D context');

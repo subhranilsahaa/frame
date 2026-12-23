@@ -17,12 +17,14 @@ import type {
 } from '../project-model/types';
 import type { MediaMemoryCache } from '../proxies/lruCache';
 import {
+  computeAspectDimensions,
   getTransformedDimensions,
   renderOverlaysToContext,
   renderTransformedMediaToContext,
 } from '../workers/imageProcessing';
 import type { EngineWorkerPool } from '../workers/pool';
 import { LazyFFmpegClient } from './ffmpegClient';
+import { buildVideoTransformFilters } from './videoTransforms';
 import {
   type AudioMixSegment,
   createSilentWavBlob,
@@ -111,6 +113,11 @@ export class ExportEngine {
 
     const snapshot = structuredClone(projectSnapshot);
     const cfg = structuredClone(config);
+    if (cfg.format === 'mp4' || cfg.format === 'webm') {
+      // YUV420 encoders require even output dimensions.
+      cfg.width = Math.max(2, 2 * Math.round(cfg.width / 2));
+      cfg.height = Math.max(2, 2 * Math.round(cfg.height / 2));
+    }
     const jobId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const controller = new AbortController();
     this.abortController = controller;
@@ -415,10 +422,10 @@ export class ExportEngine {
     const photoCfg = snapshot.photoConfigsByMediaId[mediaId];
     const adjustments = photoCfg?.adjustments ?? createDefaultAdjustments();
     const rawTransform = photoCfg?.transform ?? createDefaultTransform();
-    const transform =
-      config.useOriginalSize === false && config.width > 0 && config.height > 0
-        ? { ...rawTransform, resizeWidth: config.width, resizeHeight: config.height }
-        : rawTransform;
+    const transform = rawTransform;
+    const outputSize = config.useOriginalSize === false && config.width > 0 && config.height > 0
+      ? { width: config.width, height: config.height }
+      : undefined;
     const overlays = Object.values(snapshot.overlaysById).filter(
       (o) => o.targetKind === 'photo' && o.targetMediaId === mediaId
     );
@@ -441,6 +448,7 @@ export class ExportEngine {
         blob: originalBlob,
         adjustments,
         transform,
+        outputSize,
         overlays,
         overlayBlobs,
         format,
@@ -483,12 +491,9 @@ export class ExportEngine {
         };
         el.src = url;
       });
-      const dims = getTransformedDimensions(
-        img.naturalWidth || config.width,
-        img.naturalHeight || config.height,
-        transform,
-        capabilities.maxCanvasDimension
-      );
+      const dims = outputSize
+        ? computeAspectDimensions(outputSize.width, outputSize.height, capabilities.maxCanvasDimension)
+        : getTransformedDimensions(img.naturalWidth || config.width, img.naturalHeight || config.height, transform, capabilities.maxCanvasDimension);
       const canvas = document.createElement('canvas');
       canvas.width = dims.width;
       canvas.height = dims.height;
@@ -777,11 +782,7 @@ export class ExportEngine {
       const inFile = await ensureMediaInVfs(clip.mediaId, clip.name);
       const segFile = `seg_${i}.mp4`;
 
-      const vfParts: string[] = [
-        `scale=${config.width}:${config.height}:force_original_aspect_ratio=decrease`,
-        `pad=${config.width}:${config.height}:(ow-iw)/2:(oh-ih)/2`,
-        'setsar=1',
-      ];
+      const vfParts = buildVideoTransformFilters(clip.transform, config.width, config.height);
       const effAdj = resolveEffectiveAdjustments(clip.adjustments);
       if (effAdj.brightness !== 0 || effAdj.contrast !== 0 || effAdj.saturation !== 0) {
         const b = Math.max(-1, Math.min(1, effAdj.brightness / 100)).toFixed(2);
@@ -789,11 +790,6 @@ export class ExportEngine {
         const s = Math.max(0, Math.min(3, 1 + effAdj.saturation / 100)).toFixed(2);
         vfParts.push(`eq=brightness=${b}:contrast=${c}:saturation=${s}`);
       }
-      if (clip.transform.rotateDeg === 90) vfParts.push('transpose=1');
-      if (clip.transform.rotateDeg === 180) vfParts.push('transpose=1,transpose=1');
-      if (clip.transform.rotateDeg === 270) vfParts.push('transpose=2');
-      if (clip.transform.flipX) vfParts.push('hflip');
-      if (clip.transform.flipY) vfParts.push('vflip');
       if (clip.speed !== 1) {
         vfParts.push(`setpts=${(1 / Math.max(0.25, clip.speed)).toFixed(3)}*PTS`);
       }

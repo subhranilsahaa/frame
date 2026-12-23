@@ -16,26 +16,28 @@ export function computeAspectDimensions(
   };
 }
 
+function transformSizes(srcWidth: number, srcHeight: number, transform: TransformConfig, applyCrop = true) {
+  const cropW = applyCrop && transform.crop ? Math.max(1, Math.round(srcWidth * transform.crop.width)) : srcWidth;
+  const cropH = applyCrop && transform.crop ? Math.max(1, Math.round(srcHeight * transform.crop.height)) : srcHeight;
+  const width = transform.resizeWidth && transform.resizeWidth > 0 ? transform.resizeWidth : cropW;
+  const height = transform.resizeHeight && transform.resizeHeight > 0 ? transform.resizeHeight : cropH;
+  const angle = (((transform.rotateDeg % 360) + 360) % 360) * Math.PI / 180;
+  const sin = Math.abs(Math.sin(angle));
+  const cos = Math.abs(Math.cos(angle));
+  // Avoid floating-point drift at right angles.
+  const rotatedWidth = width * cos + height * sin;
+  const rotatedHeight = width * sin + height * cos;
+  return { width, height, rotatedWidth, rotatedHeight };
+}
+
 export function getTransformedDimensions(
   srcWidth: number,
   srcHeight: number,
   transform: TransformConfig,
   maxCanvasDim: number
 ): { width: number; height: number } {
-  const cropW = transform.crop ? Math.max(1, Math.round(srcWidth * transform.crop.width)) : srcWidth;
-  const cropH = transform.crop ? Math.max(1, Math.round(srcHeight * transform.crop.height)) : srcHeight;
-
-  let outW = transform.resizeWidth && transform.resizeWidth > 0 ? transform.resizeWidth : cropW;
-  let outH = transform.resizeHeight && transform.resizeHeight > 0 ? transform.resizeHeight : cropH;
-
-  const rad = ((transform.rotateDeg % 360) + 360) % 360;
-  if (rad === 90 || rad === 270) {
-    const tmp = outW;
-    outW = outH;
-    outH = tmp;
-  }
-
-  return computeAspectDimensions(outW, outH, maxCanvasDim);
+  const { rotatedWidth, rotatedHeight } = transformSizes(srcWidth, srcHeight, transform);
+  return computeAspectDimensions(Math.ceil(rotatedWidth - 1e-8), Math.ceil(rotatedHeight - 1e-8), maxCanvasDim);
 }
 
 export function hasNonDefaultAdjustments(adj: Adjustments): boolean {
@@ -177,9 +179,10 @@ export function renderTransformedMediaToContext(
   }
   ctx.scale(transform.flipX ? -1 : 1, transform.flipY ? -1 : 1);
 
-  const rad = ((transform.rotateDeg % 360) + 360) % 360;
-  const drawW = rad === 90 || rad === 270 ? destHeight : destWidth;
-  const drawH = rad === 90 || rad === 270 ? destWidth : destHeight;
+  const dims = transformSizes(srcWidth, srcHeight, transform, applyCrop);
+  const scale = Math.min(destWidth / Math.max(1, dims.rotatedWidth), destHeight / Math.max(1, dims.rotatedHeight));
+  const drawW = dims.width * scale;
+  const drawH = dims.height * scale;
 
   ctx.drawImage(source, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
