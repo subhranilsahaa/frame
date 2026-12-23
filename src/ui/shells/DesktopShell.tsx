@@ -230,16 +230,17 @@ export function DesktopShell({
         style={{
           gridArea: 'top',
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '4px 12px',
           backgroundColor: 'var(--surface-raised)',
           borderBottom: '1px solid var(--border-subtle)',
           gap: '12px',
         }}
       >
         {/* Left Project Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div className="desktop-project-controls" style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
           {onOpenHome ? (
             <Button
               variant="ghost"
@@ -256,10 +257,11 @@ export function DesktopShell({
             variant="ghost"
             size="sm"
             onClick={onOpenProject}
+            className="desktop-project-name"
             title={project.dirty ? `${project.name} (unsaved changes)` : `${project.name} (saved)`}
           >
             <FolderOpen size={16} aria-hidden="true" />
-            <span style={{ fontWeight: 600 }}>{project.name}</span>
+            <span style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{project.name}</span>
             {project.dirty ? (
               <span
                 data-testid="project-dirty-dot"
@@ -430,6 +432,7 @@ export function DesktopShell({
           aria-label="Media & Tools Sidebar"
           style={{
             width: leftCollapsed ? '48px' : `${leftWidthPx}px`,
+            maxWidth: leftCollapsed ? undefined : '30vw',
             flexShrink: 0,
             backgroundColor: 'var(--surface-raised)',
             borderRight: '1px solid var(--border-subtle)',
@@ -751,7 +754,6 @@ export function DesktopShell({
               <div style={{ flex: 1, minHeight: '140px' }}>
                 <Timeline
                   isMobile={false}
-                  isLandscapeCompact={false}
                   onOpenLibrary={() => {
                     setLeftTab('media');
                     setLeftCollapsed(false);
@@ -789,7 +791,7 @@ export function DesktopShell({
             aria-label="Properties Inspector"
             style={{
               width: `${rightWidthPx}px`,
-              maxWidth: isTablet ? '90vw' : undefined,
+              maxWidth: isTablet ? '90vw' : '30vw',
               flexShrink: 0,
               backgroundColor: 'var(--surface-raised)',
               borderLeft: '1px solid var(--border-subtle)',

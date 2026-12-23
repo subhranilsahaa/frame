@@ -110,6 +110,7 @@ export function MobileShell({
 
   const undoCheck = can('undo');
   const redoCheck = can('redo');
+  const sideBySide = isLandscapeCompact && project.mode !== 'photo';
   const photoItems = media.items.filter((m) => m.kind === 'photo' && m.status === 'ready');
 
   const toolItems =
@@ -348,15 +349,16 @@ export function MobileShell({
           flex: 1,
           minHeight: 0,
           display: 'flex',
-          flexDirection: 'column',
+          flexDirection: sideBySide ? 'row' : 'column',
           overflow: 'hidden',
         }}
       >
         {/* Preview Stage (flexible height so stage toolbar never clips in portrait or landscape) */}
         <div
           style={{
-            flex: project.mode === 'photo' ? '1 1 0%' : isLandscapeCompact ? '0 1 54%' : '0 1 46%',
-            minHeight: isLandscapeCompact ? '130px' : '150px',
+            flex: project.mode === 'photo' ? '1 1 0%' : sideBySide ? '0 0 45%' : '0 1 46%',
+            minHeight: sideBySide ? 0 : '150px',
+            borderRight: sideBySide ? '1px solid var(--border-subtle)' : undefined,
             display: 'flex',
             flexDirection: 'column',
             minWidth: 0,
@@ -364,7 +366,7 @@ export function MobileShell({
         >
           <PreviewStage
             isMobile={true}
-            isVeryNarrow={isVeryNarrow}
+            isVeryNarrow={isVeryNarrow || sideBySide}
             cropMode={cropMode}
             onSetCropMode={onSetCropMode}
             onTriggerImport={onTriggerImport}
@@ -415,10 +417,9 @@ export function MobileShell({
             </div>
           ) : null
         ) : (
-          <div style={{ flex: '1 1 0%', minHeight: isLandscapeCompact ? '108px' : '120px', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ flex: '1 1 0%', minHeight: sideBySide ? 0 : '120px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
             <Timeline
               isMobile={true}
-              isLandscapeCompact={isLandscapeCompact}
               onOpenLibrary={() => onSetActiveSheet('media')}
               onOpenInspector={() => openInspectorAt('clip')}
               onNotify={onNotify}

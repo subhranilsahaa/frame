@@ -69,7 +69,6 @@ function IsolatedHeaderTimecode({ fps }: { fps: number }): React.ReactElement {
 
 export interface TimelineProps {
   isMobile: boolean;
-  isLandscapeCompact: boolean;
   onOpenLibrary: () => void;
   onOpenInspector: () => void;
   onNotify?: (kind: 'success' | 'error' | 'info', msg: string) => void;
@@ -79,7 +78,6 @@ export interface TimelineProps {
 
 export function Timeline({
   isMobile,
-  isLandscapeCompact,
   onOpenLibrary,
   onOpenInspector,
   onNotify,
@@ -93,10 +91,11 @@ export function Timeline({
   const capabilities = useCapabilities();
 
   const pps = settings.timelinePixelsPerSecond;
-  const headerColWidth = isMobile ? 42 : 160;
+  const headerColWidth = isMobile ? 48 : 160;
   const [headersCollapsed, setHeadersCollapsed] = useState(false);
-  const effectiveHeaderW = isMobile ? 42 : headersCollapsed ? 48 : headerColWidth;
+  const effectiveHeaderW = headersCollapsed && !isMobile ? 48 : headerColWidth;
 
+  const headersScrollRef = useRef<HTMLDivElement | null>(null);
   const lanesScrollRef = useRef<HTMLDivElement | null>(null);
   const playheadLineRef = useRef<HTMLDivElement | null>(null);
   const trackLaneRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -200,11 +199,8 @@ export function Timeline({
     if (project.mode === 'audio') {
       return all.filter((t) => t.kind === 'audio');
     }
-    if (isLandscapeCompact) {
-      return all.slice(0, 1);
-    }
     return all;
-  }, [project.trackOrder, project.tracksById, project.mode, isLandscapeCompact]);
+  }, [project.trackOrder, project.tracksById, project.mode]);
 
   const videoTracks = visibleTracks.filter((t) => t.kind !== 'audio');
   const audioTracks = visibleTracks.filter((t) => t.kind === 'audio');
@@ -445,6 +441,8 @@ export function Timeline({
     >
       {/* Timeline Header */}
       <header
+        data-testid="timeline-toolbar"
+        className={`editor-toolbar ${isMobile ? 'editor-toolbar-touch' : ''}`}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -456,7 +454,7 @@ export function Timeline({
           borderBottom: '1px solid var(--border-subtle)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="editor-toolbar-group">
           <IsolatedHeaderTimecode fps={project.fps} />
           {!isMobile ? (
             <>
@@ -544,7 +542,7 @@ export function Timeline({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div className="editor-toolbar-group editor-toolbar-end">
           {!isMobile ? (
             <>
               <input
@@ -698,12 +696,19 @@ export function Timeline({
                 </button>
               ) : null}
             </div>
-            <div className="ui-scroll" style={{ flex: 1, overflowY: 'auto' }}>
+            <div ref={headersScrollRef}
+              data-testid="timeline-track-headers"
+              style={{ flex: 1, overflow: 'hidden', paddingBottom: '12px' }}
+              onWheel={(e) => {
+                if (lanesScrollRef.current) lanesScrollRef.current.scrollTop += e.deltaY;
+              }}>
               {orderedSections.map((track, idx) => {
                 const isFirstAudio = track.kind === 'audio' && idx > 0 && orderedSections[idx - 1]?.kind !== 'audio';
                 return (
                   <div
                     key={track.id}
+                    data-testid="timeline-track-header"
+                    className={!isMobile && !headersCollapsed ? 'timeline-track-header-expanded' : undefined}
                     style={{
                       height: `${Math.max(isMobile ? 52 : 44, track.height)}px`,
                       borderTop: isFirstAudio ? '2px solid var(--border-strong)' : 'none',
@@ -711,7 +716,7 @@ export function Timeline({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: isMobile ? 'center' : 'space-between',
-                      padding: isMobile ? '2px' : '4px 8px',
+                      padding: isMobile ? '2px' : '2px 6px',
                       gap: '4px',
                       opacity: track.visible ? 1 : 0.5,
                     }}
@@ -727,20 +732,20 @@ export function Timeline({
                       </Button>
                     ) : (
                       <>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0, flex: 1 }}>
+                        <div className="timeline-track-name">
                           {track.kind === 'audio' ? (
                             <Music size={14} color="var(--text-muted)" aria-hidden="true" />
                           ) : (
                             <Film size={14} color="var(--text-muted)" aria-hidden="true" />
                           )}
                           {!headersCollapsed ? (
-                            <span style={{ fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span title={track.name} style={{ fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {track.name}
                             </span>
                           ) : null}
                         </div>
                         {!headersCollapsed ? (
-                          <div style={{ display: 'flex', gap: '2px' }}>
+                          <div className="timeline-track-actions">
                             <Button
                               variant="ghost"
                               size="icon"
@@ -819,6 +824,7 @@ export function Timeline({
           {/* Scrollable Ruler + Track Lanes */}
           <div
             ref={lanesScrollRef}
+            data-testid="timeline-lanes-scroll"
             className="ui-scroll"
             onPointerDownCapture={(e) => {
               if (e.pointerType !== 'touch') return;
@@ -874,6 +880,7 @@ export function Timeline({
               if (activeTouchPointsRef.current.size < 2) pinchStateRef.current = null;
             }}
             onScroll={(e) => {
+              if (headersScrollRef.current) headersScrollRef.current.scrollTop = e.currentTarget.scrollTop;
               if (!isMobile || programmaticScrollRef.current || dragStateRef.current.kind === 'scrub') return;
               const t = pixelsToTime(Math.max(0, e.currentTarget.scrollLeft), pps);
               if (!mobileScrollActiveRef.current) {

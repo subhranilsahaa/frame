@@ -13,7 +13,8 @@
     "docs:contract": "node scripts/generate-ui-contract.mjs",
     "check:docs": "node scripts/generate-ui-contract.mjs --check",
     "check:ci": "npm run check:boundaries && npm run check:docs && tsc --noEmit && npm test && npm run build",
-    "postinstall": "node scripts/copy-ffmpeg-assets.mjs"
+    "postinstall": "node scripts/copy-ffmpeg-assets.mjs",
+    "test:responsive": "node scripts/verify-responsive-editor.mjs"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.10",

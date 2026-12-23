@@ -50,8 +50,10 @@ import { Select } from './ui/Select';
 function IsolatedTimecode({ fps, durationSec }: { fps: number; durationSec: number }): React.ReactElement {
   const playhead = usePlayhead();
   return (
-    <span className="tabular-tc" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-      {formatTimecode(playhead.currentTimeSec, fps)} / {formatTimecode(durationSec, fps)}
+    <span className="tabular-tc stage-timecode" aria-label="Current time and duration">
+      <span>{formatTimecode(playhead.currentTimeSec, fps)}</span>
+      <span className="stage-timecode-divider" aria-hidden="true">/</span>
+      <span>{formatTimecode(durationSec, fps)}</span>
     </span>
   );
 }
@@ -1336,6 +1338,7 @@ export function PreviewStage({
       {/* Stage Toolbar */}
       <div
         data-testid="stage-toolbar"
+        className={`editor-toolbar ${isMobile ? 'editor-toolbar-touch' : ''}`}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1350,9 +1353,13 @@ export function PreviewStage({
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <IsolatedPlayControls mode={project.mode} isVeryNarrow={isVeryNarrow} />
-          <IsolatedTimecode fps={project.fps} durationSec={project.durationSec} />
+        <div className="editor-toolbar-group">
+          {project.mode !== 'photo' ? (
+            <>
+              <IsolatedPlayControls mode={project.mode} isVeryNarrow={isVeryNarrow} />
+              <IsolatedTimecode fps={project.fps} durationSec={project.durationSec} />
+            </>
+          ) : <span className="stage-preview-label">Photo preview</span>}
           {project.mode !== 'photo' && !isMobile ? (
             <>
               <Button
@@ -1406,20 +1413,20 @@ export function PreviewStage({
           ) : null}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+        <div className="editor-toolbar-group editor-toolbar-end">
           {!isVeryNarrow ? (
             <>
               <Button
                 variant={geometry.zoom === 'fit' ? 'primary' : 'ghost'}
                 size="sm"
                 aria-label="Zoom fit"
+                title="Fit preview and reset pan"
                 onClick={() => {
                   void dispatch({ id: 'setStageZoom', args: { zoom: 'fit' } });
                   void dispatch({ id: 'setStagePan', args: { x: 0, y: 0 } });
                 }}
               >
                 <Maximize2 size={14} aria-hidden="true" />
-                {!isMobile ? 'Fit' : null}
               </Button>
               {!isMobile ? (
                 <>
