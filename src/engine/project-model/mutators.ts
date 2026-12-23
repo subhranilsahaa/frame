@@ -3,12 +3,12 @@ import {
   createDefaultTransform,
 } from './defaults';
 import {
-  clampTrim,
   clipOverlapsAt,
   getClipEffectiveDuration,
   recomputeProjectDuration,
   snapTime,
 } from './math';
+import { trimWithinTrack } from '../../shared/timelineGeometry';
 import { FILTER_PRESETS } from './presets';
 import type {
   AdjustmentKey,
@@ -82,7 +82,8 @@ export function addClipToProject(
 ): { project: Project; clipId: string; error?: string } {
   const wantTrackKind: TrackKind = media.kind === 'audio' ? 'audio' : 'video';
   let targetTrackId = options?.trackId;
-  if (!targetTrackId || !project.tracksById[targetTrackId]) {
+  if (targetTrackId && !project.tracksById[targetTrackId]) return { project, clipId: '', error: 'Destination track not found.' };
+  if (!targetTrackId) {
     targetTrackId = project.trackOrder.find((id) => {
       const t = project.tracksById[id];
       return t && t.kind === wantTrackKind && !t.locked;
@@ -95,6 +96,7 @@ export function addClipToProject(
   if (track.locked) {
     return { project, clipId: '', error: `Track "${track.name}" is locked.` };
   }
+  if (track.kind !== wantTrackKind) return { project, clipId: '', error: 'Cannot add media to an incompatible track type.' };
 
   const sourceDur = media.kind === 'photo' ? 5 : Math.max(0.5, media.durationSec ?? 5);
   const existingTrackClips = track.clipIds
@@ -109,13 +111,9 @@ export function addClipToProject(
     );
   }
 
+  if (!Number.isFinite(startSec) || startSec < 0) return { project, clipId: '', error: 'Invalid timeline position.' };
   const overlap = clipOverlapsAt(existingTrackClips, startSec, sourceDur);
-  if (overlap.overlaps) {
-    startSec = existingTrackClips.reduce(
-      (max, c) => Math.max(max, c.startSec + getClipEffectiveDuration(c)),
-      0
-    );
-  }
+  if (overlap.overlaps) return { project, clipId: '', error: 'Clips cannot overlap on the same track.' };
 
   const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const clip: Clip = {
@@ -124,7 +122,7 @@ export function addClipToProject(
     mediaId: media.id,
     kind: options?.kindOverride ?? (media.kind === 'audio' ? 'audio' : media.kind === 'photo' ? 'photo' : 'video'),
     name: media.name,
-    startSec: Number(startSec.toFixed(3)),
+    startSec,
     trimInSec: 0,
     trimOutSec: sourceDur,
     sourceDurationSec: sourceDur,
@@ -183,6 +181,7 @@ export function moveClipInProject(
     return { project, error: 'Cannot move clip onto an incompatible track type.' };
   }
 
+  if (!Number.isFinite(rawStartSec)) return { project, error: 'Invalid timeline position.' };
   let startSec = Math.max(0, rawStartSec);
   if (options.snapping && !options.ignoreSnap) {
     const candidates: number[] = [0, options.playheadSec, ...project.markers.map((m) => m.timeSec)];
@@ -223,7 +222,7 @@ export function moveClipInProject(
       [clipId]: {
         ...clip,
         trackId: destTrackId,
-        startSec: Number(startSec.toFixed(3)),
+        startSec,
       },
     },
     updatedAt: Date.now(),
@@ -246,19 +245,10 @@ export function trimClipInProject(
 
   const currentVal = edge === 'in' ? clip.trimInSec : clip.trimOutSec;
   const proposed = args.newTimeSec !== undefined ? args.newTimeSec : currentVal + (args.deltaSec ?? 0);
-  const clamped = clampTrim(clip, edge, proposed, 0.1);
-
-  const nextClip: Clip =
-    edge === 'in'
-      ? {
-          ...clip,
-          trimInSec: Number(clamped.timeSec.toFixed(3)),
-          startSec: Number(Math.max(0, clip.startSec + (clamped.timeSec - clip.trimInSec) / clip.speed).toFixed(3)),
-        }
-      : {
-          ...clip,
-          trimOutSec: Number(clamped.timeSec.toFixed(3)),
-        };
+  const neighbors = (track?.clipIds ?? []).map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+  const nextClip = trimWithinTrack(clip, neighbors, edge, proposed);
+  if (!nextClip) return { project, error: 'Invalid trim range or neighboring clip blocks the trim.' };
+  if (nextClip.trimInSec === clip.trimInSec && nextClip.trimOutSec === clip.trimOutSec) return { project };
 
   const nextProject: Project = {
     ...project,

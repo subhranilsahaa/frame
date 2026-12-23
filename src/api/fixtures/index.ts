@@ -1,6 +1,7 @@
+import { trimWithinTrack } from '../../shared/timelineGeometry';
 import { alignVideoExportConfig, computeStageViewport, getTransformedDimensions } from '../../shared/mediaGeometry';
 import type { Command, CommandId } from '../commands';
-import { clampTrim, clipOverlapsAt, formatTimecode, getClipDurationSec } from '../helpers';
+import { clipOverlapsAt, formatTimecode, getClipDurationSec } from '../helpers';
 import type { EditorApiRuntime } from '../runtime';
 import type {
   AdjustmentKey,
@@ -262,6 +263,11 @@ export function createFixtureApiRuntime(
   }
 
   function commitMutation(label: string, next: Project) {
+    if (next.clipsById !== project.clipsById || next.overlaysById !== project.overlaysById) {
+      const clipEnd = Object.values(next.clipsById).reduce((end, clip) => Math.max(end, clip.startSec + getClipDurationSec(clip)), 0);
+      const overlayEnd = Object.values(next.overlaysById).filter((o) => o.targetKind === 'timeline').reduce((end, o) => Math.max(end, o.startSec + o.durationSec), 0);
+      next = { ...next, durationSec: Math.max(1, clipEnd, overlayEnd) };
+    }
     undoStack.push({ label, before: structuredClone(project), after: structuredClone(next) });
     redoStack.length = 0;
     if (next.width !== project.width || next.height !== project.height) exportState = { ...exportState, config: alignVideoExportConfig(exportState.config, next) };
@@ -353,10 +359,11 @@ export function createFixtureApiRuntime(
       case 'renameTrack':
       case 'reorderTrack':
         return project.trackOrder.length > 0 ? { enabled: true } : { enabled: false, reason: 'No track available' };
-      case 'addClipToTimeline':
-        return mediaItems.some((m) => m.status === 'ready')
-          ? { enabled: true }
-          : { enabled: false, reason: 'Import ready media before adding to timeline' };
+      case 'addClipToTimeline': {
+        const mediaId = args?.mediaId as string | undefined;
+        const media = mediaId ? mediaItems.find((m) => m.id === mediaId) : mediaItems.find((m) => m.status === 'ready');
+        return media?.status === 'ready' ? { enabled: true } : { enabled: false, reason: 'Import ready media before adding to timeline' };
+      }
       case 'moveClip':
       case 'trimClip':
       case 'setClipProperty':
@@ -383,6 +390,10 @@ export function createFixtureApiRuntime(
       }
       case 'duplicateSelection':
       case 'deleteSelection':
+        if (selection.itemType === 'clip' && selection.selectedIds.some((id) => {
+          const clip = project.clipsById[id];
+          return clip && project.tracksById[clip.trackId]?.locked;
+        })) return { enabled: false, reason: 'Track is locked' };
         return selection.selectedIds.length > 0 ? { enabled: true } : { enabled: false, reason: 'No item selected' };
       case 'setAdjustment':
       case 'resetAdjustments':
@@ -662,11 +673,14 @@ export function createFixtureApiRuntime(
       case 'removeTrack': {
         const tid = (args.trackId as string | undefined) ?? project.trackOrder[0]!;
         const tracksById = { ...project.tracksById };
+        const clipsById = { ...project.clipsById };
+        for (const cid of tracksById[tid]?.clipIds ?? []) delete clipsById[cid];
         delete tracksById[tid];
         commitMutation('Remove track', {
           ...project,
           trackOrder: project.trackOrder.filter((t) => t !== tid),
           tracksById,
+          clipsById,
         });
         return { ok: true };
       }
@@ -717,19 +731,27 @@ export function createFixtureApiRuntime(
       case 'addClipToTimeline': {
         const mid = (args.mediaId as string | undefined) ?? mediaItems.find((m) => m.status === 'ready')!.id;
         const m = mediaItems.find((x) => x.id === mid)!;
-        const tid = (args.trackId as string | undefined) ?? project.trackOrder[0]!;
-        const tr = project.tracksById[tid]!;
-        const cid = `fx-clip-${Date.now()}`;
+        const kind = m.kind === 'audio' ? 'audio' : 'video';
+        const tid = (args.trackId as string | undefined) ?? project.trackOrder.find((id) => project.tracksById[id]?.kind === kind && !project.tracksById[id]?.locked);
+        const tr = tid ? project.tracksById[tid] : undefined;
+        if (!tr || tr.locked || tr.kind !== kind) return { ok: false, code: 'ADD_CLIP_FAILED', message: 'Choose a compatible unlocked track.' };
+        const neighbors = tr.clipIds.map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+        const startSec = Number(args.startSec ?? neighbors.reduce((end, c) => Math.max(end, c.startSec + getClipDurationSec(c)), 0));
+        const duration = m.kind === 'photo' ? 5 : Math.max(0.5, m.durationSec ?? 5);
+        if (!Number.isFinite(startSec) || startSec < 0 || clipOverlapsAt(neighbors, startSec, duration).overlaps) {
+          return { ok: false, code: 'ADD_CLIP_FAILED', message: 'Invalid position or clips overlap.' };
+        }
+        const cid = `fx-clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const clip: Clip = {
           id: cid,
-          trackId: tid,
+          trackId: tr.id,
           mediaId: mid,
           kind: m.kind === 'audio' ? 'audio' : m.kind === 'photo' ? 'photo' : 'video',
           name: m.name,
-          startSec: Number(args.startSec ?? project.durationSec),
+          startSec,
           trimInSec: 0,
-          trimOutSec: m.durationSec ?? 5,
-          sourceDurationSec: m.durationSec ?? 5,
+          trimOutSec: duration,
+          sourceDurationSec: duration,
           speed: 1,
           volume: 1,
           muted: false,
@@ -743,8 +765,8 @@ export function createFixtureApiRuntime(
         };
         commitMutation('Add clip to timeline', {
           ...project,
-          durationSec: Math.max(project.durationSec, clip.startSec + (m.durationSec ?? 5)),
-          tracksById: { ...project.tracksById, [tid]: { ...tr, clipIds: [...tr.clipIds, cid] } },
+          durationSec: Math.max(project.durationSec, clip.startSec + duration),
+          tracksById: { ...project.tracksById, [tr.id]: { ...tr, clipIds: [...tr.clipIds, cid] } },
           clipsById: { ...project.clipsById, [cid]: clip },
         });
         selection = { selectedIds: [cid], itemType: 'clip', primaryId: cid };
@@ -769,7 +791,7 @@ export function createFixtureApiRuntime(
         }
         const trackClips = destTrack.clipIds.map((id2) => project.clipsById[id2]!).filter(Boolean);
         const startSec = Math.max(0, Number(args.startSec ?? 0));
-        if (clipOverlapsAt(trackClips, startSec, getClipDurationSec(clip), cid).overlaps) {
+        if (!Number.isFinite(startSec) || clipOverlapsAt(trackClips, startSec, getClipDurationSec(clip), cid).overlaps) {
           return { ok: false, code: 'OVERLAP', message: 'Clips cannot overlap on the same track.' };
         }
         const nextTracks = { ...project.tracksById };
@@ -792,14 +814,12 @@ export function createFixtureApiRuntime(
           args.newTimeSec !== undefined
             ? Number(args.newTimeSec)
             : (edge === 'in' ? clip.trimInSec : clip.trimOutSec) + Number(args.deltaSec ?? 0);
-        const clamped = clampTrim(clip, edge, proposed);
-        commitMutation('Trim clip', {
-          ...project,
-          clipsById: {
-            ...project.clipsById,
-            [cid]: edge === 'in' ? { ...clip, trimInSec: clamped.timeSec } : { ...clip, trimOutSec: clamped.timeSec },
-          },
-        });
+        const neighbors = (project.tracksById[clip.trackId]?.clipIds ?? []).map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+        const next = trimWithinTrack(clip, neighbors, edge, proposed);
+        if (!next) return { ok: false, code: 'TRIM_CLIP_FAILED', message: 'Invalid trim range.' };
+        if (next.trimInSec !== clip.trimInSec || next.trimOutSec !== clip.trimOutSec) {
+          commitMutation('Trim clip', { ...project, clipsById: { ...project.clipsById, [cid]: next } });
+        }
         return { ok: true };
       }
       case 'splitAtPlayhead': {
@@ -807,8 +827,10 @@ export function createFixtureApiRuntime(
         const clip = project.clipsById[cid]!;
         const splitAt = clip.trimInSec + (playhead.currentTimeSec - clip.startSec) * clip.speed;
         const rightId = `fx-split-${Date.now()}`;
+        const track = project.tracksById[clip.trackId]!;
         commitMutation('Split clip', {
           ...project,
+          tracksById: { ...project.tracksById, [track.id]: { ...track, clipIds: [...track.clipIds, rightId] } },
           clipsById: {
             ...project.clipsById,
             [cid]: { ...clip, trimOutSec: splitAt },
@@ -822,11 +844,17 @@ export function createFixtureApiRuntime(
         const clip = project.clipsById[cid];
         if (!clip) return { ok: false, code: 'NO_CLIP', message: 'No clip selected.' };
         const copyId = `fx-dup-${Date.now()}`;
+        const track = project.tracksById[clip.trackId]!;
+        const neighbors = track.clipIds.map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+        const append = neighbors.reduce((end, c) => Math.max(end, c.startSec + getClipDurationSec(c)), 0);
+        const requested = Number(args.startSec ?? append);
+        const startSec = !Number.isFinite(requested) || requested < 0 || clipOverlapsAt(neighbors, requested, getClipDurationSec(clip)).overlaps ? append : requested;
         commitMutation('Duplicate clip', {
           ...project,
+          tracksById: { ...project.tracksById, [track.id]: { ...track, clipIds: [...track.clipIds, copyId] } },
           clipsById: {
             ...project.clipsById,
-            [copyId]: { ...structuredClone(clip), id: copyId, startSec: clip.startSec + getClipDurationSec(clip) },
+            [copyId]: { ...structuredClone(clip), id: copyId, startSec },
           },
         });
         return { ok: true, data: { clipId: copyId } };
@@ -834,8 +862,14 @@ export function createFixtureApiRuntime(
       case 'deleteSelection': {
         const ids = new Set(selection.selectedIds);
         const nextClips = { ...project.clipsById };
-        for (const cid of ids) delete nextClips[cid];
-        commitMutation('Delete selection', { ...project, clipsById: nextClips });
+        const nextOverlays = { ...project.overlaysById };
+        if (selection.itemType === 'overlay') {
+          for (const id of ids) delete nextOverlays[id];
+        } else {
+          for (const id of ids) delete nextClips[id];
+        }
+        const tracksById = Object.fromEntries(Object.entries(project.tracksById).map(([id, track]) => [id, { ...track, clipIds: track.clipIds.filter((cid) => Boolean(nextClips[cid])) }]));
+        commitMutation('Delete selection', { ...project, clipsById: nextClips, overlaysById: nextOverlays, tracksById });
         selection = { selectedIds: [], itemType: 'none', primaryId: null };
         emitState();
         return { ok: true };
@@ -844,12 +878,19 @@ export function createFixtureApiRuntime(
         const cid = (args.clipId as string | undefined) ?? selection.primaryId!;
         const clip = project.clipsById[cid]!;
         const aid = `fx-aud-det-${Date.now()}`;
+        const track = project.trackOrder.map((id) => project.tracksById[id]).find((tr) =>
+          tr && tr.kind === 'audio' && !tr.locked &&
+          !clipOverlapsAt(tr.clipIds.map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c)), clip.startSec, getClipDurationSec(clip)).overlaps
+        );
+        const audioTrack = track ?? { id: `fx-track-${Date.now()}`, name: 'Extracted Audio', kind: 'audio' as const, visible: true, muted: false, locked: false, height: 52, clipIds: [] };
         commitMutation('Detach audio from video', {
           ...project,
+          trackOrder: track ? project.trackOrder : [...project.trackOrder, audioTrack.id],
+          tracksById: { ...project.tracksById, [audioTrack.id]: { ...audioTrack, clipIds: [...audioTrack.clipIds, aid] } },
           clipsById: {
             ...project.clipsById,
             [cid]: { ...clip, muted: true },
-            [aid]: { ...structuredClone(clip), id: aid, trackId: 'track-a1', kind: 'audio', muted: false },
+            [aid]: { ...structuredClone(clip), id: aid, trackId: audioTrack.id, kind: 'audio', muted: false },
           },
         });
         return { ok: true };
@@ -865,10 +906,13 @@ export function createFixtureApiRuntime(
         selection = { selectedIds: [], itemType: 'none', primaryId: null };
         emitState();
         return { ok: true };
-      case 'setTimelineZoom':
-        settings = { ...settings, timelinePixelsPerSecond: Number(args.pixelsPerSecond ?? 60) };
+      case 'setTimelineZoom': {
+        const value = Number(args.pixelsPerSecond ?? 60);
+        if (!Number.isFinite(value)) return { ok: false, code: 'INVALID_ZOOM', message: 'Invalid timeline zoom.' };
+        settings = { ...settings, timelinePixelsPerSecond: Math.max(15, Math.min(240, value)) };
         emitState();
         return { ok: true };
+      }
       case 'addMarker': {
         const mk = { id: `m-${Date.now()}`, timeSec: Number(args.timeSec ?? playhead.currentTimeSec), label: String(args.label ?? 'Marker') };
         commitMutation('Add marker', {
@@ -910,6 +954,14 @@ export function createFixtureApiRuntime(
         const cid = (args.clipId as string | undefined) ?? selection.primaryId!;
         const clip = project.clipsById[cid]!;
         const prop = args.property as keyof Clip;
+        if (prop === 'speed') {
+          const speed = Math.max(0.25, Math.min(4, Number(args.value)));
+          const neighbors = (project.tracksById[clip.trackId]?.clipIds ?? []).map((id) => project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+          if (!Number.isFinite(speed) || clipOverlapsAt(neighbors, clip.startSec, getClipDurationSec({ ...clip, speed }), cid).overlaps) {
+            return { ok: false, code: 'CLIP_OVERLAP', message: 'This speed would overlap the next clip.' };
+          }
+          args.value = speed;
+        }
         commitMutation(`Set clip ${prop}`, {
           ...project,
           clipsById: { ...project.clipsById, [cid]: { ...clip, [prop]: args.value } },

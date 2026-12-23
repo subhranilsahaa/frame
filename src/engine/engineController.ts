@@ -26,7 +26,7 @@ import {
   createEmptyProject,
 } from './project-model/defaults';
 import { ProjectHistoryStack } from './project-model/history';
-import { getClipEffectiveDuration, recomputeProjectDuration } from './project-model/math';
+import { clipOverlapsAt, getClipEffectiveDuration, recomputeProjectDuration } from './project-model/math';
 import {
   addClipToProject,
   addOverlayToProject,
@@ -508,6 +508,10 @@ export class EngineController {
         if (s.selection.selectedIds.length === 0) {
           return { enabled: false, reason: 'No item selected' };
         }
+        if (s.selection.itemType === 'clip' && s.selection.selectedIds.some((id) => {
+          const clip = s.project.clipsById[id];
+          return clip && s.project.tracksById[clip.trackId]?.locked;
+        })) return { enabled: false, reason: 'Track is locked' };
         return { enabled: true };
       }
       case 'setAdjustment':
@@ -1125,6 +1129,7 @@ export class EngineController {
             newTimeSec: args.newTimeSec as number | undefined,
           });
           if (res.error) return { ok: false, code: 'TRIM_CLIP_FAILED', message: res.error };
+          if (res.project === s.project) return { ok: true };
           this.commitProjectMutation(
             'Trim clip',
             res.project,
@@ -1235,7 +1240,8 @@ export class EngineController {
           if (!media) return { ok: false, code: 'MEDIA_NOT_FOUND', message: 'Source media not found.' };
           let audioTrackId = s.project.trackOrder.find((id2) => {
             const tr = s.project.tracksById[id2];
-            return tr && tr.kind === 'audio' && !tr.locked;
+            return tr && tr.kind === 'audio' && !tr.locked &&
+              !clipOverlapsAt(tr.clipIds.map((id) => s.project.clipsById[id]).filter((c): c is Clip => Boolean(c)), clip.startSec, getClipEffectiveDuration(clip)).overlaps;
           });
           let baseProject = s.project;
           if (!audioTrackId) {
@@ -1304,7 +1310,9 @@ export class EngineController {
           return { ok: true };
 
         case 'setTimelineZoom': {
-          const pps = Math.max(8, Math.min(400, Number(args.pixelsPerSecond ?? 60)));
+          const value = Number(args.pixelsPerSecond ?? 60);
+          if (!Number.isFinite(value)) return { ok: false, code: 'INVALID_ZOOM', message: 'Invalid timeline zoom.' };
+          const pps = Math.max(15, Math.min(240, value));
           this.store.setState((s) => ({
             settings: { ...s.settings, timelinePixelsPerSecond: pps },
           }));
@@ -1386,11 +1394,22 @@ export class EngineController {
           const prop = args.property as 'volume' | 'muted' | 'speed' | 'fadeInSec' | 'fadeOutSec' | 'opacity' | 'name';
           const value = args.value;
           const clip = s.project.clipsById[clipId]!;
+          if (prop !== 'muted' && prop !== 'name' && !Number.isFinite(Number(value))) {
+            return { ok: false, code: 'INVALID_CLIP_PROPERTY', message: 'Enter a finite numeric value.' };
+          }
           let sanitized: number | boolean | string = value as number | boolean | string;
           if (prop === 'volume') sanitized = Math.max(0, Math.min(2, Number(value)));
           if (prop === 'speed') sanitized = Math.max(0.25, Math.min(4, Number(value)));
           if (prop === 'fadeInSec' || prop === 'fadeOutSec') sanitized = Math.max(0, Math.min(10, Number(value)));
           if (prop === 'opacity') sanitized = Math.max(0, Math.min(1, Number(value)));
+          if (prop === 'speed') {
+            const nextClip = { ...clip, speed: Number(sanitized) };
+            const track = s.project.tracksById[clip.trackId];
+            const neighbors = (track?.clipIds ?? []).map((id) => s.project.clipsById[id]).filter((c): c is Clip => Boolean(c));
+            if (clipOverlapsAt(neighbors, clip.startSec, getClipEffectiveDuration(nextClip), clip.id).overlaps) {
+              return { ok: false, code: 'CLIP_OVERLAP', message: 'This speed would overlap the next clip. Move the clip or shorten it first.' };
+            }
+          }
           const nextProject: Project = {
             ...s.project,
             clipsById: {

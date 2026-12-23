@@ -396,12 +396,12 @@ export function Timeline({
         }
       }
     } else if (ds.kind === 'trim-in') {
-      const clamped = clampTrim(clip, 'in', ds.origTrimIn + deltaSec);
-      setDragBadgeText(`Dur ${(clip.trimOutSec - clamped.timeSec).toFixed(2)}s`);
+      const clamped = clampTrim(clip, 'in', ds.origTrimIn + deltaSec * clip.speed);
+      setDragBadgeText(`Dur ${((clip.trimOutSec - clamped.timeSec) / clip.speed).toFixed(2)}s`);
       void dispatch({ id: 'trimClip', args: { clipId: clip.id, edge: 'in', newTimeSec: clamped.timeSec, coalesce: true } });
     } else if (ds.kind === 'trim-out') {
-      const clamped = clampTrim(clip, 'out', ds.origTrimOut + deltaSec);
-      setDragBadgeText(`Dur ${(clamped.timeSec - clip.trimInSec).toFixed(2)}s`);
+      const clamped = clampTrim(clip, 'out', ds.origTrimOut + deltaSec * clip.speed);
+      setDragBadgeText(`Dur ${((clamped.timeSec - clip.trimInSec) / clip.speed).toFixed(2)}s`);
       void dispatch({ id: 'trimClip', args: { clipId: clip.id, edge: 'out', newTimeSec: clamped.timeSec, coalesce: true } });
     }
   };
